@@ -1,0 +1,17 @@
+#!/bin/bash
+# vol-control – smart volume control: targets the sink that is playing (RUNNING),
+# falling back to the default sink. Used by the XF86Audio* keys in i3.
+# Usage: vol-control up|down|mute
+
+ACTIVE_SINK=$(pactl list short sinks 2>/dev/null | awk '/RUNNING/ {print $2; exit}')
+if [ -z "$ACTIVE_SINK" ]; then
+  ACTIVE_SINK=$(pactl get-default-sink 2>/dev/null)
+fi
+[ -n "$ACTIVE_SINK" ] || ACTIVE_SINK=@DEFAULT_SINK@
+
+case "${1:-}" in
+  up)   pactl set-sink-volume "$ACTIVE_SINK" +5% ;;
+  down) pactl set-sink-volume "$ACTIVE_SINK" -5% ;;
+  mute) pactl set-sink-mute "$ACTIVE_SINK" toggle ;;
+  *)    echo "usage: vol-control up|down|mute" >&2; exit 2 ;;
+esac

@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+echo "systemctl $*" >>"${STUB_STATE:?}/calls.log"
+case " $* " in *" show-environment "*) exit 0 ;; *" is-enabled "* | *" is-active "*) exit 1 ;; esac
+exit 0

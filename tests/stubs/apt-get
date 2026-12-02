@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# test stub: apt-get [-s] install/update; STUB_APT_REMOVE=1 makes simulations report a removal
+S=${STUB_STATE:?}; echo "apt-get $*" >>"$S/calls.log"; touch "$S/installed"
+sim=0; act=''; pk=()
+for a in "$@"; do
+  case $a in -s) sim=1 ;; -y | -q | --no-install-recommends | --) ;; update | install) act=$a ;; -*) ;; *) pk+=("$a") ;; esac
+done
+case $act in
+  update) exit 0 ;;
+  install)
+    if [ "$sim" = 1 ]; then
+      for p in "${pk[@]}"; do echo "Inst ${p##*/} (1.0 stub [amd64])"; done
+      [ -n "${STUB_APT_REMOVE:-}" ] && echo "Remv cinnamon [6.0]"
+    else
+      for p in "${pk[@]}"; do echo "${p##*/}" >>"$S/installed"; done
+    fi ;;
+esac
+exit 0

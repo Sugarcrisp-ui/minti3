@@ -1,0 +1,18 @@
+configuration {
+    font: "Noto Sans 13";
+    show-icons: true;
+}
+@import "/usr/share/rofi/themes/DarkBlue.rasi"
+* {
+    background-color: #2f313d;
+    text-color: #e5e5e5;
+    selected-background-color: #6790EB;
+    selected-text-color: #e5e5e5;
+    border-color: #6790EB;
+}
+window {
+    transparency: "none";
+    background-color: #2f313d;
+    border: 4px;
+    border-color: #6790EB;
+}

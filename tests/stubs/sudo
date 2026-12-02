@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# test stub: pretend to be sudo (logs, then runs the command as the test user)
+echo "sudo $*" >>"${STUB_STATE:?}/calls.log"
+while [ $# -gt 0 ]; do case $1 in -n | -v | -S) shift ;; *) break ;; esac; done
+[ $# -eq 0 ] && exit 0
+envs=()
+while [ $# -gt 0 ] && [[ $1 == *=* ]]; do envs+=("$1"); shift; done
+[ $# -eq 0 ] && exit 0
+exec env "${envs[@]}" "$@"

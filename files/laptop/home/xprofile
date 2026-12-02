@@ -1,0 +1,4 @@
+# ~/.xprofile – minti3 v2 laptop profile (installed once, never overwritten)
+# Fix Super key on ThinkPad T14
+xmodmap -e "clear mod4"
+xmodmap -e "add mod4 = Super_L Super_R"

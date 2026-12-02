@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# test stub: validate the generated sudoers line shape
+echo "visudo $*" >>"${STUB_STATE:?}/calls.log"
+f=${*: -1}
+grep -qE '^[a-z_][a-z0-9_-]* ALL=\(root\) NOPASSWD: /usr/local/sbin/logitech-receiver-reset$' "$f"

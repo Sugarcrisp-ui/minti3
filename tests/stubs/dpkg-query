@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# test stub: "installed" packages are listed in $STUB_STATE/installed
+S=${STUB_STATE:?}; touch "$S/installed"; pkg=${*: -1}
+grep -qx -- "$pkg" "$S/installed" && { printf 'ii '; exit 0; }
+exit 1

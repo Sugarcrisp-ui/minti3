@@ -1,0 +1,189 @@
+# ===================================
+# i3 Configuration - Shared (desktop + laptop)
+# Managed by minti3 v2 (files/shared/config/i3/config). Local edits are
+# backed up and replaced on the next install; put host tweaks in the host file.
+# Host-specific settings are in:
+#   ~/.config/i3/host-$(hostname).conf
+# ===================================
+
+# -------------------------------
+# Variables & Basic Settings
+# -------------------------------
+set $mod Mod4
+set $alt Mod1
+
+set $terminal warp-terminal
+set $browser firefox
+set $fileManager thunar
+set $editor code
+set $AI Grok
+
+# Colors
+set $focusedBorderColor   #6790EB
+set $unfocusedBorderColor #2f313d
+set $textColor            #e5e5e5
+set $urgentColor          #db104e
+set $backgroundColor      #2f313d
+
+# Font and Gaps
+font pango:FiraCode Nerd Font 10
+
+gaps inner 5
+gaps outer 0
+smart_gaps on
+
+# Default window border
+for_window [class=".*"] border pixel 2
+smart_borders on
+
+# -------------------------------
+# Client Border Colors (using variables where possible)
+# -------------------------------
+client.focused           $focusedBorderColor   $focusedBorderColor   $textColor   $focusedBorderColor   $focusedBorderColor
+client.focused_inactive  $unfocusedBorderColor $unfocusedBorderColor $textColor   $unfocusedBorderColor $unfocusedBorderColor
+client.unfocused         $unfocusedBorderColor $unfocusedBorderColor $textColor   $unfocusedBorderColor $unfocusedBorderColor
+client.urgent            $urgentColor          $urgentColor          $textColor   $urgentColor          $urgentColor
+client.background        $backgroundColor
+
+# -------------------------------
+# Layout & Tiling
+# -------------------------------
+default_orientation horizontal
+
+bindsym $mod+h split h
+bindsym $mod+v split v
+bindsym $mod+f fullscreen toggle
+
+# Focus navigation
+bindsym $mod+Left  focus left
+bindsym $mod+Down  focus down
+bindsym $mod+Up    focus up
+bindsym $mod+Right focus right
+
+# open floating window
+bindsym Mod4+Shift+space  floating toggle
+
+# Move focused window (using Alt as floating_modifier)
+floating_modifier $alt
+bindsym $alt+Shift+Left  move left
+bindsym $alt+Shift+Down  move down
+bindsym $alt+Shift+Up    move up
+bindsym $alt+Shift+Right move right
+
+# Resize window
+bindsym Shift+Control+Left  resize shrink width  5 px or 5 ppt
+bindsym Shift+Control+Right resize grow   width  5 px or 5 ppt
+bindsym Shift+Control+Up    resize grow   height 5 px or 5 ppt
+bindsym Shift+Control+Down  resize shrink height 5 px or 5 ppt
+
+# -------------------------------
+# Workspace Management
+# -------------------------------
+bindsym $mod+1 workspace number 1
+bindsym $mod+2 workspace number 2
+bindsym $mod+3 workspace number 3
+bindsym $mod+4 workspace number 4
+bindsym $mod+5 workspace number 5
+bindsym $mod+6 workspace number 6
+bindsym $mod+7 workspace number 7
+bindsym $mod+8 workspace number 8
+bindsym $mod+9 workspace number 9
+bindsym $mod+0 workspace number 10
+
+bindsym $mod+Shift+1 move container to workspace number 1
+bindsym $mod+Shift+2 move container to workspace number 2
+bindsym $mod+Shift+3 move container to workspace number 3
+bindsym $mod+Shift+4 move container to workspace number 4
+bindsym $mod+Shift+5 move container to workspace number 5
+bindsym $mod+Shift+6 move container to workspace number 6
+bindsym $mod+Shift+7 move container to workspace number 7
+bindsym $mod+Shift+8 move container to workspace number 8
+bindsym $mod+Shift+9 move container to workspace number 9
+bindsym $mod+Shift+0 move container to workspace number 10
+
+# -------------------------------
+# Application Launchers & Shortcuts
+# -------------------------------
+bindsym $mod+Return         exec --no-startup-id $terminal
+bindsym $mod+Shift+Return   exec --no-startup-id $fileManager
+bindsym $mod+w              exec --no-startup-id $browser
+bindsym $mod+s              exec --no-startup-id $editor
+bindsym $mod+d              exec rofi -show drun -font "Noto Sans 13"
+
+# AI assistant
+bindsym $mod+g exec --no-startup-id gtk-launch firefoxwebapps-WebApp-Grok9841
+
+# Screenshots
+#bindsym Control+Mod1+p exec --no-startup-id xfce4-screenshooter
+bindsym Control+Shift+p exec --no-startup-id flameshot gui
+
+# System controls
+bindsym Control+Mod1+m exec --no-startup-id cinnamon-settings
+bindsym $mod+x         exec --no-startup-id $HOME/github-repos/i3-logout/i3-logout.py
+bindsym Control+Mod1+l exec --no-startup-id ~/.bin-personal/lockscreen.sh
+
+# i3 management
+bindsym $mod+Shift+c reload
+bindsym $mod+Shift+r exec --no-startup-id i3-msg restart
+bindsym $mod+q       kill
+bindsym --release $mod+Escape exec xkill
+
+# Media & Hardware Keys
+# Shared volume control (synced via ~/.bin-personal)
+bindsym XF86AudioRaiseVolume exec --no-startup-id ~/.bin-personal/vol-control up
+bindsym XF86AudioLowerVolume exec --no-startup-id ~/.bin-personal/vol-control down
+bindsym XF86AudioMute exec --no-startup-id ~/.bin-personal/vol-control mute
+
+# Misc
+bindsym $mod+Ctrl+Right exec --no-startup-id pkill -f "vlc.*youtube-videos"
+
+# -------------------------------
+# Window Rules
+# -------------------------------
+# Fix oversized dialogs (common regression in GTK apps)
+for_window [window_type="dialog"] floating enable, resize set 850 620, move position center
+for_window [title="^Save As$|^Open File$|^File Upload$"] floating enable, resize set 850 620, move position center
+for_window [class="^Zenity$"] floating enable, resize set 850 620, move position center
+
+# -------------------------------
+# Fixes & Workarounds
+# -------------------------------
+# Kill potentially conflicting daemons early
+# disabled 2026-11-28 (raced with ibus start): exec --no-startup-id "pkill -f ibus || true"
+exec --no-startup-id "pkill -f fcitx || true"
+exec --no-startup-id "pkill -f xfsettingsd || true"
+exec --no-startup-id "pkill -f gnome-settings-daemon || true"
+
+# Disable screen blanking/sleep
+exec --no-startup-id xset s off
+exec --no-startup-id xset -dpms
+# disabled 2026-11-30 (locked during videos): exec --no-startup-id xss-lock --transfer-sleep-lock -- betterlockscreen --lock
+
+# -------------------------------
+# Autostart Applications & Scripts
+# -------------------------------
+exec --no-startup-id $browser
+exec --no-startup-id nm-applet &
+exec --no-startup-id ~/.config/polybar/launch.sh
+exec --no-startup-id /usr/lib/policykit-1-gnome/polkit-gnome-authentication-agent-1
+exec --no-startup-id /usr/bin/dunst &
+# disabled 2026-11-28: session already runs ssh-agent
+# exec --no-startup-id eval "$(ssh-agent -s)"
+exec --no-startup-id ibus-daemon -drx
+exec --no-startup-id /usr/bin/gnome-keyring-daemon --start --components=pkcs11,secrets,ssh
+exec --no-startup-id blueman-applet
+exec --no-startup-id copyq
+exec --no-startup-id flameshot
+exec --no-startup-id udiskie &
+
+# Always-running scripts
+exec_always --no-startup-id ~/.bin-personal/displaysetup.sh
+# autotiling: system python3-i3ipc + script synced in ~/.bin-personal (no venv)
+exec_always --no-startup-id bash -c 'pkill -f "autotiling.py$" 2>/dev/null; exec python3 "$HOME/.bin-personal/autotiling.py" > /tmp/autotiling.log 2>&1'
+
+# Background services
+exec --no-startup-id ~/.bin-personal/qbittorrentwatcher.sh
+
+# Per-host settings (command substitution works in i3 4.23 include paths).
+# A missing host file is reported and ignored; it does not fail the config.
+include ~/.config/i3/host-$(hostname).conf

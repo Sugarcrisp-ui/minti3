@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+echo "$(basename "$0") $*" >>"${STUB_STATE:?}/calls.log"
+[ -n "${STUB_NO_NET:-}" ] && [ "$(basename "$0")" = curl ] && exit 6
+exit 0

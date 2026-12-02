@@ -1,0 +1,9 @@
+[Unit]
+Description=Auto SBC via BlueZ D-Bus
+
+[Service]
+ExecStart=%h/.bin-personal/bt-auto-sbc-dbus.sh
+Restart=always
+
+[Install]
+WantedBy=default.target

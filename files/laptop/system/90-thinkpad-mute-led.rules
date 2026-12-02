@@ -1,0 +1,2 @@
+# minti3 v2: let the logged-in user drive the ThinkPad F1 mute LED from i3
+ACTION=="add", SUBSYSTEM=="leds", KERNEL=="platform::mute", RUN+="/bin/chmod 0666 /sys/class/leds/%k/brightness"

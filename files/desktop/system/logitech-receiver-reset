@@ -1,0 +1,12 @@
+#!/bin/bash
+# Software "unplug/replug" of the Logitech Unifying receiver (046d:c52b). Runs as root via sudoers.
+# Installed by minti3 v2 to /usr/local/sbin/logitech-receiver-reset
+set -e
+for dev in /sys/bus/usb/devices/*; do
+  [ -f "$dev/idVendor" ] || continue
+  if [ "$(cat "$dev/idVendor")" = "046d" ] && [ "$(cat "$dev/idProduct")" = "c52b" ]; then
+    echo 0 > "$dev/authorized"; sleep 1; echo 1 > "$dev/authorized"
+    echo "reset $(basename "$dev")"; exit 0
+  fi
+done
+echo "Logitech receiver not found" >&2; exit 1

@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# test stub: i3 -C -c FILE → succeed if the file has a "set $mod" line
+[ "${1:-}" = -C ] || exit 0
+f=${*: -1}
+# shellcheck disable=SC2016  # literal "$mod" wanted
+grep -qF 'set $mod' "$f"
