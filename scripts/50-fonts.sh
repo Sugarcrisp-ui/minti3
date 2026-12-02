@@ -6,8 +6,9 @@ FA_VERSION=6.5.2
 
 step_fonts() {
   info "Fonts (FiraCode Nerd Font, Font Awesome $FA_VERSION)"
-  local fdir="$HOME/.local/share/fonts/minti3" tmp
-  if fc-list 2>/dev/null | grep -qi 'FiraCode Nerd Font'; then
+  local fdir="$HOME/.local/share/fonts/minti3" tmp fonts
+  fonts="$(fc-list : family 2>/dev/null || true)"
+  if grep -qi 'FiraCode Nerd Font' <<< "$fonts"; then
     note "FiraCode Nerd Font already installed"
   elif [ "$DRY_RUN" = 1 ]; then
     note "would download nerd-fonts FiraCode.tar.xz into $fdir/FiraCode"
@@ -17,7 +18,7 @@ step_fonts() {
     fetch https://github.com/ryanoasis/nerd-fonts/releases/latest/download/FiraCode.tar.xz "$tmp"
     tar -xJf "$tmp" -C "$fdir/FiraCode" --wildcards '*.ttf' || die "Could not unpack FiraCode"
   fi
-  if fc-list 2>/dev/null | grep -qi 'Font Awesome 6'; then
+  if grep -qi 'Font Awesome 6' <<< "$fonts"; then
     note "Font Awesome 6 already installed"
   elif [ "$DRY_RUN" = 1 ]; then
     note "would download fontawesome-free-$FA_VERSION-desktop.zip into $fdir/fontawesome6"

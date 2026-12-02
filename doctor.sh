@@ -76,8 +76,9 @@ else wrn "polybar gmail module not set up yet (arrives via Syncthing ~/.config/p
 if have python3 && python3 -c 'import i3ipc' 2>/dev/null && [ -f "$HOME/.bin-personal/autotiling.py" ]; then pass "autotiling (python3-i3ipc + ~/.bin-personal/autotiling.py)"
 else fail "autotiling not ready (needs python3-i3ipc and ~/.bin-personal/autotiling.py)"; fi
 if have fc-list; then
-  if fc-list | grep -qi 'FiraCode Nerd Font'; then pass "font: FiraCode Nerd Font"; else fail "font missing: FiraCode Nerd Font"; fi
-  if fc-list | grep -qi 'Font Awesome 6'; then pass "font: Font Awesome 6"; else wrn "font missing: Font Awesome 6 (polybar icons)"; fi
+  _fonts="$(fc-list : family 2>/dev/null || true)"
+  if grep -qi 'FiraCode Nerd Font' <<< "$_fonts"; then pass "font: FiraCode Nerd Font"; else fail "font missing: FiraCode Nerd Font"; fi
+  if grep -qi 'Font Awesome 6' <<< "$_fonts"; then pass "font: Font Awesome 6"; else wrn "font missing: Font Awesome 6 (polybar icons)"; fi
 else fail "fc-list missing (fontconfig)"; fi
 chk_cmd rofi "rofi"; chk_cmd dunst "dunst"; chk_cmd flameshot "flameshot"; chk_cmd copyq "copyq"; chk_cmd udiskie "udiskie"
 if [ -x "$SYSROOT/usr/local/bin/betterlockscreen" ] || have betterlockscreen; then pass "betterlockscreen"; else fail "betterlockscreen missing"; fi
