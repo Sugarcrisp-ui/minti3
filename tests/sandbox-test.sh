@@ -53,12 +53,15 @@ for prof in desktop laptop; do
   "$REPO/install.sh" --dry-run --profile "$prof" >"$OUT" 2>&1; rc=$?
   check "dry-run $prof exits 0" [ "$rc" -eq 0 ]
   check "dry-run $prof reports completion" has "$OUT" "Dry run complete"
+  check "dry-run $prof does NOT run doctor.sh" bash -c "! grep -q 'Summary:' '$OUT' && ! grep -q 'Verifying the install' '$OUT'"
   check "dry-run $prof leaves HOME empty" [ -z "$(ls -A "$HOME")" ]
   check "dry-run $prof writes no system files" [ -z "$(ls -A "$MINTI3_SYSROOT")" ]
   check "dry-run $prof never calls sudo" bash -c "! grep -q '^sudo' '$STUB_STATE/calls.log'"
   check "dry-run $prof plans the host file" has "$OUT" "host-$MINTI3_HOSTNAME.conf"
   check "dry-run $prof plans Warp/VS Code/Spotify repos" bash -c "grep -q warpdotdev '$OUT' && grep -q vscode.sources '$OUT' && grep -q spotify.list '$OUT'"
   check "dry-run $prof plans Fresh + RustDesk" bash -c "grep -q sinelaw/fresh '$OUT' && grep -q rustdesk/rustdesk '$OUT'"
+  check "dry-run $prof plans the Brave repo (keyring + source + package)" bash -c "grep -q 'brave-browser-archive-keyring.gpg' '$OUT' && grep -q 'brave-browser-release.list' '$OUT' && grep -q 'brave-browser' '$OUT'"
+  check "dry-run $prof keeps Firefox in the plan" bash -c "grep -q firefox '$OUT' || grep -q 'shared apps' '$OUT'"
   check "dry-run $prof never touches switchtohdmi.sh" bash -c "! grep -q 'switchtohdmi.sh' '$OUT'"
   if [ "$prof" = laptop ]; then
     check "dry-run laptop: video group + mute LED + wifi conf" bash -c "grep -q 'usermod -aG video' '$OUT' && grep -q 90-thinkpad-mute-led.rules '$OUT' && grep -q 99-minti3-wifi-powersave-off.conf '$OUT'"
@@ -98,6 +101,28 @@ check "re-run: seed host file kept with my tweak" grep -q 'my desktop tweak' "$H
 check "re-run: unchanged managed files make no new backups" [ "$(find "$HOME/.local/share/minti3/backups" -type f | wc -l)" -eq "$nb" ]
 check "re-run: EDITOR hook not duplicated" [ "$(grep -c 'minti3/editor.sh' "$HOME/.bashrc")" -eq 1 ]
 
+echo "== polybar gmail guard (fresh install has no venv/script yet)"
+# prints the exec-if / exec lines of [module/gmail] in a polybar config
+gmail_key() { awk -v k="$2" '/^\[module\/gmail\]/{m=1;next} /^\[/{m=0} m && $0 ~ "^"k" *="{sub("^"k" *= *",""); print; exit}' "$1"; }
+gmail_exec_if_first() { awk '/^\[module\/gmail\]/{m=1;next} /^\[/{m=0} m&&/^exec-if *=/{i=NR} m&&/^exec *=/{e=NR} END{exit !(i&&e&&i<e)}' "$1"; }
+for cfg in desktop laptop; do
+  pf="$HOME/.config/polybar/$cfg-config.ini"
+  guard=$(gmail_key "$pf" exec-if)
+  check "$cfg-config.ini: gmail module has an exec-if guard" [ -n "$guard" ]
+  check "$cfg-config.ini: exec-if is set before exec" gmail_exec_if_first "$pf"
+  check "$cfg-config.ini: guard tests the venv python and the script" bash -c "[[ '$guard' == *scripts/venv/bin/python* && '$guard' == *scripts/gmail-unread.py* ]]"
+  out=$(sh -c "$guard" 2>&1); rc=$?
+  check "$cfg gmail guard: silent + false with no venv/script (module hidden)" bash -c "[ $rc -ne 0 ] && [ -z '$out' ]"
+  mkdir -p "$HOME/.config/polybar/scripts/venv/bin"
+  printf '#!/bin/sh\n' >"$HOME/.config/polybar/scripts/venv/bin/python"; chmod 755 "$HOME/.config/polybar/scripts/venv/bin/python"
+  sh -c "$guard"; rc=$?
+  check "$cfg gmail guard: still hidden when only the venv exists" [ "$rc" -ne 0 ]
+  : >"$HOME/.config/polybar/scripts/gmail-unread.py"
+  sh -c "$guard"; rc=$?
+  check "$cfg gmail guard: module shows once venv + script arrive" [ "$rc" -eq 0 ]
+  rm -rf "$HOME/.config/polybar/scripts/venv" "$HOME/.config/polybar/scripts/gmail-unread.py"
+done
+
 echo "== doctor (desktop, sandbox)"
 STUB_FONTS=1 "$REPO/doctor.sh" --profile desktop >"$OUT" 2>&1
 check "doctor desktop prints a summary" has "$OUT" "Summary:"
@@ -106,6 +131,13 @@ check "doctor desktop: host file present" has "$OUT" "PASS  host file present"
 check "doctor desktop: vol-control" has "$OUT" "PASS  vol-control"
 check "doctor desktop: autotiling script checked" has "$OUT" "autotiling"
 check "doctor desktop: desktop section (Solaar)" has "$OUT" "Solaar"
+check "doctor desktop: Brave is checked (chk_cmd brave-browser)" has "$OUT" "Brave browser"
+check "doctor desktop: Anki recognised via flatpak net.ankiweb.Anki" has "$OUT" "PASS  Anki (flatpak net.ankiweb.Anki)"
+mkdir -p "$MINTI3_SYSROOT/usr/local/bin"; printf '#!/bin/sh\n' >"$MINTI3_SYSROOT/usr/local/bin/anki"; chmod 755 "$MINTI3_SYSROOT/usr/local/bin/anki"
+STUB_FONTS=1 "$REPO/doctor.sh" --profile desktop >"$OUT.anki" 2>&1
+check "doctor desktop: Anki recognised via /usr/local/bin/anki" has "$OUT.anki" "PASS  Anki"
+rm -f "$MINTI3_SYSROOT/usr/local/bin/anki"
+check "doctor does not flag Brave's apt source as a leftover" bash -c "! grep -q 'leftover apt source: /etc/apt/sources.list.d/brave' '$OUT'"
 check "doctor desktop: no laptop checks" bash -c "! grep -q brightnessctl '$OUT'"
 check "doctor never writes (no new files)" bash -c "[ -z \"\$(find '$HOME' -newer '$OUT' -type f 2>/dev/null)\" ]"
 
@@ -157,6 +189,8 @@ new_env sys-laptop laptop
 check "skip-packages laptop exits 0" [ "$rc" -eq 0 ]
 check "udev rule written" grep -q 'platform::mute' "$MINTI3_SYSROOT/etc/udev/rules.d/90-thinkpad-mute-led.rules"
 check "NM wifi powersave=2 written" grep -q 'wifi.powersave = 2' "$MINTI3_SYSROOT/etc/NetworkManager/conf.d/99-minti3-wifi-powersave-off.conf"
+check "real install ends by running doctor.sh (summary printed)" bash -c "grep -q 'Verifying the install' '$OUT' && grep -q 'Summary:' '$OUT'"
+check "install closing checklist reminds about ./restore-data.sh" bash -c "grep -q 'Next steps' '$OUT' && grep -q './restore-data.sh' '$OUT'"
 check "usermod -aG video called via sudo" grep -q 'sudo usermod -aG video' "$STUB_STATE/calls.log"
 check "no apt-get install with --skip-packages" bash -c "! grep -q '^apt-get' '$STUB_STATE/calls.log'"
 "$REPO/uninstall.sh" --yes --system >"$OUT" 2>&1
@@ -172,6 +206,42 @@ check "sudoers rule mode 440" [ "$(stat -c %a "$MINTI3_SYSROOT/etc/sudoers.d/log
 check "visudo -c was run" grep -q '^visudo -cqf' "$STUB_STATE/calls.log"
 check "receiver-reset helper installed" [ -x "$MINTI3_SYSROOT/usr/local/sbin/logitech-receiver-reset" ]
 check "bt-auto-sbc user unit enabled" grep -q 'systemctl --user enable --now bt-auto-sbc.service' "$STUB_STATE/calls.log"
+
+echo "== Anki installer step (tag 26.09.5 unpacks to anki-26.9.5-linux-x86_64.tar/)"
+new_env anki desktop
+FAKE="$SANDBOX/fake-anki"; mkdir -p "$FAKE/anki-26.9.5-linux-x86_64.tar"
+cat >"$FAKE/anki-26.9.5-linux-x86_64.tar/install.sh" <<'EOS'
+#!/bin/bash
+[ "$(dirname "$(realpath "$0")")" = "$(realpath "$PWD")" ] || { echo "run from the folder"; exit 1; }
+mkdir -p "$MINTI3_SYSROOT/usr/local/bin"; printf '#!/bin/sh\n' >"$MINTI3_SYSROOT/usr/local/bin/anki"; chmod 755 "$MINTI3_SYSROOT/usr/local/bin/anki"
+EOS
+chmod 755 "$FAKE/anki-26.9.5-linux-x86_64.tar/install.sh"
+( cd "$FAKE" && tar --zstd -cf "$SANDBOX/anki-ok.tar.zst" anki-26.9.5-linux-x86_64.tar ) 2>/dev/null
+mkdir -p "$FAKE/empty/some-dir"; echo x >"$FAKE/empty/some-dir/README"
+( cd "$FAKE/empty" && tar --zstd -cf "$SANDBOX/anki-bad.tar.zst" some-dir ) 2>/dev/null
+run_anki() { # run_anki TARBALL [DRY]
+  FAKE_TARBALL=$1 DRY=${2:-0} bash -c '
+    . "$0/lib/common.sh"; . "$0/lib/packages.sh"; . "$0/scripts/70-profile-desktop.sh"; minti3_init_paths
+    [ "$DRY" != 1 ] || DRY_RUN=1
+    github_latest_tag() { printf 26.09.5; }
+    fetch() { cp -- "$FAKE_TARBALL" "$2"; }
+    step_anki' "$REPO"
+}
+if command -v zstd >/dev/null 2>&1; then
+  run_anki "$SANDBOX/anki-ok.tar.zst" 1 >"$OUT" 2>&1
+  check "Anki dry-run: announces the tarball install, installs nothing" bash -c "grep -q 'would download anki' '$OUT' && [ ! -e '$MINTI3_SYSROOT/usr/local/bin/anki' ]"
+  run_anki "$SANDBOX/anki-ok.tar.zst" >"$OUT" 2>&1; rc=$?
+  check "Anki install finds install.sh despite the odd folder name" bash -c "[ $rc -eq 0 ] && [ -x '$MINTI3_SYSROOT/usr/local/bin/anki' ] && ! grep -qi 'warn\|failed' '$OUT'"
+  check "Anki install.sh was run through sudo" grep -q '^sudo ./install.sh' "$STUB_STATE/calls.log"
+  : >"$STUB_STATE/calls.log"
+  run_anki "$SANDBOX/anki-ok.tar.zst" >"$OUT" 2>&1
+  check "Anki already installed => nothing to do" bash -c "grep -q 'Anki present' '$OUT' && ! grep -q '^sudo' '$STUB_STATE/calls.log'"
+  rm -f "$MINTI3_SYSROOT/usr/local/bin/anki"
+  run_anki "$SANDBOX/anki-bad.tar.zst" >"$OUT" 2>&1; rc=$?
+  check "tarball without install.sh => warning, no crash" bash -c "[ $rc -eq 0 ] && grep -q 'No install.sh' '$OUT'"
+else
+  echo "skip  Anki step tests (zstd not installed)"
+fi
 
 echo "== apt removal guard"
 new_env guard desktop
@@ -190,6 +260,11 @@ mk_home_tree() {
   echo "BACKUP doc a" >"$h/Documents/a.txt"; echo "BACKUP doc b" >"$h/Documents/b.txt"
   echo v >"$h/Videos/v.mp4"; echo d >"$h/Desktop/d.txt"; echo dl >"$h/Downloads/dl.txt"; echo ai >"$h/Appimages/x.AppImage"
   echo r >"$h/github-repos/r/readme"; echo dot >"$h/dotfiles/.bashrc-personal"
+  for f in .bashrc .profile .Xresources .dircolors .dmrc .fehbg .gtkrc-2.0.mine .bash_logout .Xauthority; do echo "DOT $f" >"$h/dotfiles/$f"; done
+  mkdir -p "$h/dotfiles/.git" "$h/dotfiles/.hiddendir"; echo "gitcfg" >"$h/dotfiles/.git/config"; echo "x" >"$h/dotfiles/.hiddendir/x"
+  # crontab dump the nightly restic job writes inside ~/.bin-personal (so restic AND ULTIMATE carry it)
+  mkdir -p "$h/.bin-personal/cron-backup"
+  printf 'MAILTO=""\n15 3 * * * /home/%s/.bin-personal/resticlocaldaily.sh\n30 5 * * * /home/%s/RESTIC-DUMP-MARKER.sh\n' "$(basename "$h")" "$(basename "$h")" >"$h/.bin-personal/cron-backup/$(basename "$h").cron"
   echo "OLD vol" >"$h/.bin-personal/vol-control"; echo "HDMI" >"$h/.bin-personal/switchtohdmi.sh"; echo "mine" >"$h/.bin-personal/custom.sh"
   echo "PRIVATE" >"$h/.ssh/id_ed25519"; echo "PUBLIC" >"$h/.ssh/id_ed25519.pub"; echo "Host x" >"$h/.ssh/config"; echo k >"$h/.ssh/known_hosts"
   echo kbx >"$h/.gnupg/pubring.kbx"; echo key >"$h/.gnupg/private-keys-v1.d/k.key"
@@ -226,7 +301,12 @@ have_restic=0; command -v restic >/dev/null 2>&1 && have_restic=1
 echo "== restore-data.sh --source ultimate (desktop)"
 new_env rd-desk desktop; U=$(id -un)
 mk_ultimate "$MINTI3_MEDIA_DIR" "$U"; mk_live_home
+# dotfile-symlink pre-state: a real file, a foreign symlink, and an already-correct symlink
+printf 'MY OLD BASHRC\n' >"$HOME/.bashrc"; ln -s /etc/hostname "$HOME/.profile"; ln -s "$HOME/dotfiles/.Xresources" "$HOME/.Xresources"
 "$REPO/restore-data.sh" --source ultimate --profile desktop >"$OUT" 2>&1; rc=$?
+check "preview logs the dotfile symlinks it would make" bash -c "grep -q 'would symlink ~/.dircolors -> ~/dotfiles/.dircolors' '$OUT' && grep -q 'would back up ~/.bashrc' '$OUT' && grep -q 'would back up ~/.profile' '$OUT'"
+check "preview touched no dotfile in HOME" bash -c "[ ! -L '$HOME/.dircolors' ] && [ ! -e '$HOME/.dircolors' ] && [ \"\$(cat '$HOME/.bashrc')\" = 'MY OLD BASHRC' ] && [ \"\$(readlink '$HOME/.profile')\" = /etc/hostname ]"
+check "preview skips .git/.Xauthority/directories" bash -c "! grep -qE 'symlink ~/(\.git|\.Xauthority|\.hiddendir)' '$OUT'"
 check "preview exits 0" [ "$rc" -eq 0 ]
 check "preview picks the NEWEST ULTIMATE mirror" has "$OUT" "ULTIMATE-2026-11-27"
 check "preview says it is a preview" has "$OUT" "Preview complete"
@@ -261,6 +341,16 @@ check ".ssh private key 600" [ "$(perm "$HOME/.ssh/id_ed25519")" = 600 ]
 check ".ssh public key 644" [ "$(perm "$HOME/.ssh/id_ed25519.pub")" = 644 ]
 check ".ssh config 600" [ "$(perm "$HOME/.ssh/config")" = 600 ]
 check ".gnupg dir 700 + subdir 700 + files 600" bash -c "[ \"\$(stat -c %a '$HOME/.gnupg')\" = 700 ] && [ \"\$(stat -c %a '$HOME/.gnupg/private-keys-v1.d')\" = 700 ] && [ \"\$(stat -c %a '$HOME/.gnupg/pubring.kbx')\" = 600 ]"
+dot_ok() { [ -L "$HOME/$1" ] && [ "$(readlink -f "$HOME/$1")" = "$(readlink -f "$HOME/dotfiles/$1")" ] && [ "$(readlink "$HOME/$1")" = "$HOME/dotfiles/$1" ]; }
+check "dotfiles symlinked into HOME (all 9 listed files)" bash -c "$(declare -f dot_ok); for f in .bash_logout .bashrc .bashrc-personal .dircolors .dmrc .fehbg .gtkrc-2.0.mine .profile .Xresources; do HOME='$HOME' dot_ok \$f || { echo missing \$f; exit 1; }; done"
+check "dotfiles: .git, .Xauthority and directories NOT linked" bash -c "[ ! -e '$HOME/.git' ] && [ ! -L '$HOME/.Xauthority' ] && [ ! -e '$HOME/.hiddendir' ] && [ ! -L '$HOME/.hiddendir' ]"
+check "dotfiles: existing real ~/.bashrc backed up before linking" bash -c "ls '$HOME'/.bashrc.pre-restore-* >/dev/null && grep -qx 'MY OLD BASHRC' \"\$(ls '$HOME'/.bashrc.pre-restore-* | head -n1)\""
+check "dotfiles: foreign symlink ~/.profile backed up (kept as symlink)" bash -c "[ -L \"\$(ls '$HOME'/.profile.pre-restore-* | head -n1)\" ]"
+check "dotfiles: already-correct ~/.Xresources left alone (no backup)" bash -c "ls '$HOME'/.Xresources.pre-restore-* >/dev/null 2>&1; [ \$? -ne 0 ]"
+check "dotfile content still intact in ~/dotfiles" grep -qx "DOT .bashrc" "$HOME/dotfiles/.bashrc"
+nbk=$(find "$HOME" -maxdepth 1 -name '.*.pre-restore-*' | wc -l)
+"$REPO/restore-data.sh" --profile desktop --apply --yes >"$OUT" 2>&1
+check "dotfiles idempotent: 2nd apply makes no new backups, reports already linked" bash -c "[ \"\$(find '$HOME' -maxdepth 1 -name '.*.pre-restore-*' | wc -l)\" = '$nbk' ] && grep -q 'already linked: ~/.bashrc' '$OUT' && grep -q '0 created' '$OUT'"
 check "second apply is safe (no new backups for identical files)" bash -c "n1=\$(find '$HOME' -name '*.pre-restore-*' | wc -l); sleep 1; '$REPO/restore-data.sh' --profile desktop --apply --yes >/dev/null 2>&1; [ \"\$(find '$HOME' -name '*.pre-restore-*' | wc -l)\" = \"\$n1\" ]"
 check "no stray temp/stage dirs left" bash -c "[ -z \"\$(find '$HOME/.local/share/minti3' -name 'restore-stage.*' 2>/dev/null)\" ]"
 
@@ -272,6 +362,7 @@ check "--only limited the run (no Documents restore)" [ ! -e "$HOME/Documents/b.
 new_env rd-only desktop; U=$(id -un); mk_ultimate "$MINTI3_MEDIA_DIR" "$U"; mk_live_home
 "$REPO/restore-data.sh" --source ultimate --profile desktop --apply --yes --only "Documents" --also "Trading" >"$OUT" 2>&1
 check "--only + --also restore exactly those" bash -c "[ -f '$HOME/Documents/b.txt' ] && [ -f '$HOME/Trading/t.csv' ] && [ ! -e '$HOME/Videos/v.mp4' ] && [ ! -e '$HOME/.ssh' ]"
+check "--only Documents does not touch dotfile symlinks" bash -c "[ ! -L '$HOME/.bashrc' ] && ! grep -q 'Dotfile symlinks' '$OUT'"
 check "path traversal rejected" bash -c "! '$REPO/restore-data.sh' --source ultimate --from '$MINTI3_MEDIA_DIR/backup2' --only '../etc' >/dev/null 2>&1"
 
 echo "== restore-data.sh --source ultimate (laptop)"
@@ -284,6 +375,7 @@ check "laptop skips Calibre-Library/Trading/Anki2" bash -c "cd '$HOME' && [ ! -e
 check "laptop skips ~/.hermes and desktop app configs" bash -c "cd '$HOME' && [ ! -e .hermes ] && [ ! -e .config/calibre ] && [ ! -e .config/Meltytech ]"
 check "laptop does not touch the crontab" bash -c "! grep -q '^crontab' '$STUB_STATE/calls.log'"
 check "laptop does not touch fstab" [ ! -e "$MINTI3_FSTAB" ]
+check "laptop also symlinks ~/dotfiles/.* into HOME" bash -c "[ -L '$HOME/.bashrc' ] && [ -L '$HOME/.Xresources' ] && [ ! -e '$HOME/.git' ]"
 check "laptop ssh perms fixed too" [ "$(perm "$HOME/.ssh/id_ed25519")" = 600 ]
 
 echo "== restore-data.sh --from variants + plain home backup (v2.0 compatible)"
@@ -315,6 +407,15 @@ check "previous crontab saved" bash -c "ls '$HOME/.local/share/minti3/'crontab.p
 "$REPO/restore-data.sh" --source ultimate --profile desktop --apply --yes --restore-cron --only Documents >"$OUT" 2>&1
 check "re-merge adds no duplicates" [ "$(grep -c resticlocaldaily.sh "$STUB_STATE/crontab")" -eq 1 ]
 
+echo "== restore-data.sh crontab: saved dump inside the mirrored home (no user/cron)"
+new_env rd-cron2 desktop; U=$(id -un); mk_ultimate "$MINTI3_MEDIA_DIR" "$U"; mk_live_home
+rm -rf "$MINTI3_MEDIA_DIR"/backup2/ULTIMATE-*/user/cron
+"$REPO/restore-data.sh" --source ultimate --profile desktop --apply --yes --restore-cron --only Documents >"$OUT" 2>&1
+check "ULTIMATE without user/cron falls back to ~/.bin-personal/cron-backup/<user>.cron" bash -c "grep -q 'RESTIC-DUMP-MARKER' '$STUB_STATE/crontab' && grep -q 'cron-backup/$U.cron' '$OUT'"
+new_env rd-cron3 desktop; U=$(id -un); mk_ultimate "$MINTI3_MEDIA_DIR" "$U"; mk_live_home
+"$REPO/restore-data.sh" --source ultimate --profile desktop --apply --yes --restore-cron --only Documents >"$OUT" 2>&1
+check "ULTIMATE user/cron/<user>.cron still wins when both exist" bash -c "grep -q 'ultimatebackup.sh' '$STUB_STATE/crontab' && ! grep -q 'RESTIC-DUMP-MARKER' '$STUB_STATE/crontab'"
+
 echo "== restore-data.sh --setup-fstab (desktop)"
 new_env rd-fstab desktop
 mkdir -p "$MINTI3_MEDIA_DIR/backup" "$MINTI3_MEDIA_DIR/backup2"; mk_live_home
@@ -344,7 +445,7 @@ if [ "$have_restic" = 1 ]; then
   REPO_DIR="$MINTI3_MEDIA_DIR/backup/restic-repo"; mkdir -p "$MINTI3_MEDIA_DIR/backup"
   PWSRC="$SANDBOX/rpw"; printf 'sandbox-pw-123\n' >"$PWSRC"; chmod 600 "$PWSRC"
   restic init -q -r "$REPO_DIR" --password-file "$PWSRC" >/dev/null 2>&1
-  ( cd / && restic backup -q -r "$REPO_DIR" --password-file "$PWSRC" "$SRCH/Documents" "$SRCH/Videos" "$SRCH/.ssh" "$SRCH/.gnupg" "$SRCH/.bin-personal" "$SRCH/.config" "$SRCH/Calibre-Library" "$SRCH/Trading" "$SRCH/.hermes" "$SRCH"/.local/share/applications/WebApp-* >/dev/null 2>&1 )
+  ( cd / && restic backup -q -r "$REPO_DIR" --password-file "$PWSRC" "$SRCH/Documents" "$SRCH/Videos" "$SRCH/dotfiles" "$SRCH/.ssh" "$SRCH/.gnupg" "$SRCH/.bin-personal" "$SRCH/.config" "$SRCH/Calibre-Library" "$SRCH/Trading" "$SRCH/.hermes" "$SRCH"/.local/share/applications/WebApp-* >/dev/null 2>&1 )
   check "test restic repo created" [ -d "$REPO_DIR/snapshots" ]
   mk_live_home
   # --- preview with the password supplied by RESTIC_PASSWORD_FILE
@@ -353,6 +454,8 @@ if [ "$have_restic" = 1 ]; then
   check "auto prefers the restic repo over ULTIMATE" has "$OUT" "restic repo"
   check "restic preview opened repo + snapshot" has "$OUT" "restic repo opened"
   check "restic preview found the snapshot home" has "$OUT" "snapshot home folder: $SRCH"
+  check "restic preview lists dotfile symlinks from the snapshot" bash -c "grep -q 'would symlink ~/.bashrc -> ~/dotfiles/.bashrc' '$OUT' && ! grep -qE 'symlink ~/(\.git|\.Xauthority|\.hiddendir)' '$OUT'"
+  check "restic preview finds the crontab dump in the snapshot" has "$OUT" "restic snapshot latest: $SRCH/.bin-personal/cron-backup/$U.cron"
   check "restic preview wrote nothing" bash -c "[ ! -e '$HOME/Documents/b.txt' ] && [ ! -e '$HOME/.ssh' ] && [ -z \"\$(find '$HOME' -name '*.pre-restore-*')\" ]"
   check "restic preview created no stage" bash -c "[ -z \"\$(find '$HOME' -name 'restore-stage.*' 2>/dev/null)\" ]"
   # --- wrong password
@@ -374,8 +477,18 @@ if [ "$have_restic" = 1 ]; then
   check "restic: .hermes only listed items" bash -c "cd '$HOME/.hermes' && [ -f memories/m.md ] && [ -f state.db ] && [ ! -e sessions.log ]"
   check "restic: WebApp launcher restored" [ -f "$HOME/.local/share/applications/WebApp-x.desktop" ]
   check "restic: ssh/gnupg perms fixed" bash -c "[ \"\$(stat -c %a '$HOME/.ssh')\" = 700 ] && [ \"\$(stat -c %a '$HOME/.ssh/id_ed25519')\" = 600 ] && [ \"\$(stat -c %a '$HOME/.ssh/id_ed25519.pub')\" = 644 ] && [ \"\$(stat -c %a '$HOME/.gnupg/pubring.kbx')\" = 600 ]"
+  check "restic: dotfiles symlinked into HOME (.git/.Xauthority/dirs skipped)" bash -c "[ -L '$HOME/.bashrc' ] && [ \"\$(readlink '$HOME/.bashrc')\" = '$HOME/dotfiles/.bashrc' ] && [ -L '$HOME/.fehbg' ] && [ ! -e '$HOME/.git' ] && [ ! -L '$HOME/.Xauthority' ] && [ ! -L '$HOME/.hiddendir' ]"
   check "restic: staging dir cleaned up" bash -c "[ -z \"\$(find '$HOME/.local/share/minti3' -name 'restore-stage.*' 2>/dev/null)\" ]"
   check "restic: repo not modified by restore (no locks left)" bash -c "[ -z \"\$(ls -A '$REPO_DIR/locks' 2>/dev/null)\" ]"
+  # --- crontab restored from the restic snapshot (no ULTIMATE mirror exists in this sandbox)
+  new_env rd-restic-cron desktop; mk_live_home; printf '0 1 * * * /existing/job\n' >"$STUB_STATE/crontab"
+  RESTIC_PASSWORD_FILE=$PWSRC "$REPO/restore-data.sh" --source restic --from "$REPO_DIR" --profile desktop --only Documents >"$OUT" 2>&1
+  check "restic crontab preview: shows lines, installs nothing" bash -c "grep -q 'crontab in backup: restic snapshot' '$OUT' && ! grep -q RESTIC-DUMP-MARKER '$STUB_STATE/crontab'"
+  RESTIC_PASSWORD_FILE=$PWSRC "$REPO/restore-data.sh" --source restic --from "$REPO_DIR" --profile desktop --apply --yes --restore-cron --only Documents >"$OUT" 2>&1; rc=$?
+  check "restic --restore-cron merges the snapshot crontab (existing job kept)" bash -c "[ $rc -eq 0 ] && grep -q RESTIC-DUMP-MARKER '$STUB_STATE/crontab' && grep -qxF '0 1 * * * /existing/job' '$STUB_STATE/crontab'"
+  check "restic crontab temp file removed" bash -c "[ -z \"\$(find '$TMPDIR' -maxdepth 1 -name 'minti3-cron.*' 2>/dev/null)\" ]"
+  RESTIC_PASSWORD_FILE=$PWSRC "$REPO/restore-data.sh" --source restic --from "$REPO_DIR" --profile desktop --apply --yes --restore-cron --only Documents >/dev/null 2>&1
+  check "restic re-merge adds no duplicate cron lines" [ "$(grep -c RESTIC-DUMP-MARKER "$STUB_STATE/crontab")" -eq 1 ]
   # --- existing ~/.restic-password is used without prompting; explicit snapshot id
   sid=$(restic snapshots -r "$REPO_DIR" --password-file "$PWSRC" --json 2>/dev/null | grep -oE '"short_id":"[0-9a-f]+"' | head -n1 | cut -d'"' -f4)
   new_env rd-restic2 desktop; mk_live_home; printf 'sandbox-pw-123\n' >"$HOME/.restic-password"; chmod 600 "$HOME/.restic-password"
@@ -408,7 +521,7 @@ check "unknown flag rejected" bash -c "! '$REPO/install.sh' --bogus >/dev/null 2
 check "bad profile rejected" bash -c "! '$REPO/install.sh' --profile server --dry-run >/dev/null 2>&1"
 
 echo "== dropped items are gone from the pack"
-dropped='mpv|xfce4-terminal|xfce4-panel|xfce4-power-manager|xfce4-settings|pasystray|pinta|brave|realvnc|vncviewer|docker|audiobookshelf|epub_to_audiobook|calibre-server'
+dropped='mpv|xfce4-terminal|xfce4-panel|xfce4-power-manager|xfce4-settings|pasystray|pinta|realvnc|vncviewer|docker|audiobookshelf|epub_to_audiobook|calibre-server'
 hits=$(grep -rniE "$dropped" "$REPO/files" "$REPO/scripts" "$REPO/lib/packages.sh" "$REPO/install.sh" 2>/dev/null || true)
 check "no dropped app referenced in files/, scripts/, packages, install.sh" [ -z "$hits" ]
 [ -z "$hits" ] || printf '%s\n' "$hits" | head -n 10

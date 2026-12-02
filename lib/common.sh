@@ -461,4 +461,4 @@ EOM
 }
 
 # Packages minti3 deliberately does NOT install any more (doctor reports leftovers).
-MINTI3_DROPPED_PKGS=(mpv xfce4-terminal xfce4-panel xfce4-power-manager xfce4-settings pasystray pinta brave-browser realvnc-vnc-viewer realvnc-vnc-server docker-ce docker.io)
+MINTI3_DROPPED_PKGS=(mpv xfce4-terminal xfce4-panel xfce4-power-manager xfce4-settings pasystray pinta realvnc-vnc-viewer realvnc-vnc-server docker-ce docker.io)

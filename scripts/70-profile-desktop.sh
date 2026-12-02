@@ -27,12 +27,18 @@ step_profile_desktop() {
 step_anki() {
   if [ -x "$SYSROOT/usr/local/bin/anki" ]; then note "Anki present (/usr/local/bin/anki)"; return 0; fi
   if [ "$DRY_RUN" = 1 ]; then note "would download anki-<latest>-linux-x86_64.tar.zst and run its install.sh (sudo)"; return 0; fi
-  local tag tdir
+  local tag tdir inst
   tag=$(github_latest_tag ankitects/anki) || { warn "Could not resolve the latest Anki release; skipped."; return 0; }
   tdir=$(dl_dir)
   fetch "https://github.com/ankitects/anki/releases/download/$tag/anki-$tag-linux-x86_64.tar.zst" "$tdir/anki.tar.zst"
-  tar --zstd -xf "$tdir/anki.tar.zst" -C "$tdir" || die "Could not unpack Anki"
-  ( cd "$tdir/anki-$tag-linux-x86_64" && sudo ./install.sh ) || warn "Anki install.sh failed; install it manually from apps.ankiweb.net"
+  mkdir -p -- "$tdir/anki"
+  tar --zstd -xf "$tdir/anki.tar.zst" -C "$tdir/anki" || { warn "Could not unpack the Anki tarball; install it manually from apps.ankiweb.net"; return 0; }
+  # The unpacked folder name does NOT match the release tag (tag 26.09.5 unpacks to
+  # anki-26.9.5-linux-x86_64.tar), so locate install.sh instead of guessing the folder.
+  inst=$(find "$tdir/anki" -maxdepth 2 -name install.sh -type f | head -n1)
+  [ -n "$inst" ] || { warn "No install.sh in the Anki tarball; install it manually from apps.ankiweb.net"; return 0; }
+  ( cd "$(dirname -- "$inst")" && sudo ./install.sh ) || { warn "Anki install.sh failed; install it manually from apps.ankiweb.net"; return 0; }
+  [ -x "$SYSROOT/usr/local/bin/anki" ] || warn "Anki install finished but /usr/local/bin/anki is missing"
 }
 
 enable_user_unit() {

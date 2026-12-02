@@ -8,7 +8,7 @@
    - A laptop is any machine with a battery or a DMI chassis type of 8, 9, 10, 11, 14, 31 or 32.
    - A docked ThinkPad stays a laptop.
 3. **Install from the real source.** Each app is installed the way it's installed on the live desktop today:
-   - **Vendor apt repos:** Warp, VS Code, Sublime, Spotify, Tailscale, Syncthing, Proton VPN and Grok Bot.
+   - **Vendor apt repos:** Warp, VS Code, Sublime, Spotify, Brave, Tailscale, Syncthing, Proton VPN and Grok Bot.
    - **GitHub release .debs:** fresh-editor and rustdesk.
    - **Flathub:** Bitwarden and Telegram.
    - **Official tarball:** Anki.
@@ -35,7 +35,7 @@
 |---|---|---|
 | Shared | everything in README "Both machines" | same |
 | Extra | solaar, calibre (no server), shotcut, anki, receiver-reset, bt-auto-sbc, HDMI audio, no idle lock | brightnessctl + video group, mute LED udev, fprintd, bolt, WiFi powersave off, .xprofile, DPI 120 |
-| Dropped | epub_to_audiobook, RealVNC, Docker/Audiobookshelf, calibre-server, mpv, xfce4-*, pasystray, pinta, Brave | same |
+| Dropped | epub_to_audiobook, RealVNC, Docker/Audiobookshelf, calibre-server, mpv, xfce4-*, pasystray, pinta | same |
 
 ## Known gaps / follow-ups
 - The polybar `wifi-ssid` module exists in `laptop-config.ini`, but it isn't in `modules-right` yet. It's left as it is today, pending your decision.

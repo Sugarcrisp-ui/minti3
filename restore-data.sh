@@ -9,7 +9,7 @@
 #   ./restore-data.sh --source ultimate [--from <backup2 | ULTIMATE-DATE | home-dir>]
 #   ./restore-data.sh --profile desktop|laptop          # default: auto-detected (hardware)
 #   ./restore-data.sh --only "Documents .ssh" | --also "Some/Folder"   (paths relative to $HOME)
-#   ./restore-data.sh --restore-cron                    # desktop: merge the crontab from ULTIMATE-*
+#   ./restore-data.sh --restore-cron                    # desktop: merge the saved crontab (restic or ULTIMATE-*)
 #   ./restore-data.sh --setup-fstab                     # desktop: add nofail mounts for backup/backup2
 #   ./restore-data.sh --overwrite-managed               # also replace minti3-managed configs/scripts
 #   ./restore-data.sh --save-password --yes             # save the restic password without asking
@@ -57,11 +57,12 @@ command -v rsync >/dev/null 2>&1 || die "rsync is required (sudo apt install rsy
 ME=$(id -un)
 MEDIA=${MINTI3_MEDIA_DIR:-/media/$ME}
 STAMP=$(date +%Y%m%d-%H%M%S)
-STAGE='' PWTMP='' PWFILE='' PW_PROMPTED=0 ULT_ROOT='' SRC_HOME='' SNAP_HOME='' REPO=''
+STAGE='' PWTMP='' CRON_TMP='' CRON_FILE='' CRON_SRC='' PWFILE='' PW_PROMPTED=0 ULT_ROOT='' SRC_HOME='' SNAP_HOME='' REPO=''
 MODE_NAME=''
 
 cleanup() {
   [ -z "$PWTMP" ] || rm -f -- "$PWTMP"
+  [ -z "$CRON_TMP" ] || rm -f -- "$CRON_TMP"
   if [ -n "$STAGE" ] && [ -d "$STAGE" ]; then chmod -R u+rwX -- "$STAGE" 2>/dev/null || true; rm -rf -- "$STAGE"; fi
   [ -z "${DL_DIR:-}" ] || rm -rf -- "$DL_DIR"
   return 0
@@ -324,28 +325,50 @@ fix_perms() {
   done
 }
 
-find_cron_file() { # prints the cron file path for this user, or nothing
-  local root=$ULT_ROOT f
-  [ -n "$root" ] || { root=$(newest_ultimate "$MEDIA/backup2"); }
-  [ -n "$root" ] || return 0
-  f="$root/user/cron/$ME.cron"
-  if [ -f "$f" ]; then printf '%s' "$f"; return 0; fi
-  local all=() c
-  for c in "$root"/user/cron/*.cron; do [ -f "$c" ] && all+=("$c"); done
-  [ "${#all[@]}" -eq 1 ] && printf '%s' "${all[0]}"
+# The nightly restic job dumps `crontab -l` to this file (inside ~/.bin-personal, which both
+# restic and ULTIMATE already back up). Path relative to $HOME; see README "Backing up the crontab".
+CRON_BACKUP_REL=".bin-personal/cron-backup/$ME.cron"
+
+# Sets CRON_FILE (path to read) and CRON_SRC (human label), or leaves CRON_FILE empty.
+# restic: the crontab dump inside the snapshot first, then the newest ULTIMATE-* mirror.
+# ULTIMATE: user/cron/<user>.cron (what ultimatebackup.sh writes), then the dump in the mirrored home.
+find_cron_file() {
+  CRON_FILE='' CRON_SRC=''
+  local root=$ULT_ROOT f c
+  if [ "$SOURCE" = restic ]; then
+    CRON_TMP=$(mktemp "${TMPDIR:-/tmp}/minti3-cron.XXXXXX")
+    if R dump "$SNAPSHOT" "$SNAP_HOME/$CRON_BACKUP_REL" >"$CRON_TMP" 2>/dev/null && [ -s "$CRON_TMP" ]; then
+      CRON_FILE=$CRON_TMP CRON_SRC="restic snapshot $SNAPSHOT: $SNAP_HOME/$CRON_BACKUP_REL"
+      return 0
+    fi
+    rm -f -- "$CRON_TMP"; CRON_TMP=''
+    note "no crontab dump (~/$CRON_BACKUP_REL) in the restic snapshot; looking for an ULTIMATE-* mirror"
+  fi
+  [ -n "$root" ] || root=$(newest_ultimate "$MEDIA/backup2")
+  if [ -n "$root" ]; then
+    f="$root/user/cron/$ME.cron"
+    if [ -f "$f" ]; then CRON_FILE=$f CRON_SRC=$f; return 0; fi
+    local all=()
+    for c in "$root"/user/cron/*.cron; do [ -f "$c" ] && all+=("$c"); done
+    if [ "${#all[@]}" -eq 1 ]; then CRON_FILE=${all[0]} CRON_SRC=${all[0]}; return 0; fi
+  fi
+  if [ -n "$SRC_HOME" ] && [ -f "$SRC_HOME/$CRON_BACKUP_REL" ]; then
+    CRON_FILE="$SRC_HOME/$CRON_BACKUP_REL" CRON_SRC="$SRC_HOME/$CRON_BACKUP_REL"
+  fi
   return 0
 }
 
 cron_section() {
   info "Crontab"
   if [ "$PROFILE" != desktop ]; then note "laptop profile: backup crons are not restored (they belong to the desktop)"; return 0; fi
-  local f; f=$(find_cron_file)
+  find_cron_file
+  local f=$CRON_FILE
   if [ -z "$f" ]; then
-    [ "$RESTORE_CRON" = 0 ] || warn "--restore-cron: no user/cron/*.cron found in an ULTIMATE-* mirror (the restic backup has no crontab)."
+    [ "$RESTORE_CRON" = 0 ] || warn "--restore-cron: no saved crontab found (restic: ~/$CRON_BACKUP_REL in the snapshot; ULTIMATE: user/cron/$ME.cron)."
     return 0
   fi
   local lines; lines=$(grep -cvE '^[[:space:]]*(#|$)' "$f" || true)
-  note "crontab in backup: $f ($lines active line(s))"
+  note "crontab in backup: $CRON_SRC ($lines active line(s))"
   if [ "$RESTORE_CRON" = 0 ]; then
     if [ "$APPLY" = 1 ] && [ -t 0 ] && ask "Merge this crontab into your user crontab? [y/N]" n; then RESTORE_CRON=1
     else note "not restored (add --restore-cron to merge it)"; return 0; fi
@@ -366,6 +389,69 @@ cron_section() {
   done <"$f"
   crontab "$new" && ok "crontab merged (previous one saved in $STATE_DIR if it existed)"
   rm -f -- "$cur" "$new"
+}
+
+# ~/dotfiles/.* -> symlinks in $HOME (same rules as create-dotfiles-symlinks.sh, but safe):
+# skips ., .., .git, .Xauthority and directories; a correct symlink is left alone;
+# anything else already at the destination is moved to <name>.pre-restore-<timestamp> first.
+dotfile_names() { # prints candidate file names (one per line) from the live and backed-up dotfiles
+  local d f n seen=$'\n' out=''
+  local dirs=("$HOME/dotfiles")
+  [ -z "$SRC_HOME" ] || dirs+=("$SRC_HOME/dotfiles")
+  for d in "${dirs[@]}"; do
+    [ -d "$d" ] || continue
+    for f in "$d"/.[!.]* "$d"/..?*; do
+      [ -e "$f" ] || [ -L "$f" ] || continue
+      [ -d "$f" ] && continue
+      n=${f##*/}
+      case $n in . | .. | .git | .Xauthority) continue ;; esac
+      case $seen in *$'\n'"$n"$'\n'*) continue ;; esac
+      seen+="$n"$'\n'; out+="$n"$'\n'
+    done
+  done
+  if [ "$APPLY" != 1 ] && [ "$SOURCE" = restic ] && [ -n "$SNAP_HOME" ]; then   # preview: ask the snapshot
+    local t p
+    while read -r t p; do
+      case $t in -*) ;; *) continue ;; esac
+      n=${p##*/}
+      [ "$p" = "$SNAP_HOME/dotfiles/$n" ] || continue
+      case $n in .git | .Xauthority) continue ;; .[!.]* | ..?*) ;; *) continue ;; esac
+      case $seen in *$'\n'"$n"$'\n'*) continue ;; esac
+      seen+="$n"$'\n'; out+="$n"$'\n'
+    done < <(R ls --long "$SNAPSHOT" "$SNAP_HOME/dotfiles" 2>/dev/null | awk 'NF>=7 {print substr($1,1,1), $NF}')
+  fi
+  printf '%s' "$out"
+}
+
+dotfiles_section() {
+  case " ${ITEMS[*]} " in *" dotfiles "*) ;; *) return 0 ;; esac
+  info "Dotfile symlinks (~/dotfiles/.* -> ~/)"
+  local names n dst tgt bak made=0 kept=0
+  names=$(dotfile_names)
+  if [ -z "$names" ]; then note "no dotfiles found in ~/dotfiles (or the backup); nothing to link"; return 0; fi
+  while IFS= read -r n; do
+    [ -n "$n" ] || continue
+    dst="$HOME/$n"; tgt="$HOME/dotfiles/$n"
+    if [ -L "$dst" ] && [ -e "$tgt" ] && [ "$(readlink -f -- "$dst")" = "$(readlink -f -- "$tgt")" ]; then
+      note "already linked: ~/$n"; kept=$((kept + 1)); continue
+    fi
+    bak="$dst.pre-restore-$STAMP"
+    if [ "$APPLY" != 1 ]; then
+      if [ -e "$dst" ] || [ -L "$dst" ]; then note "preview: would back up ~/$n to ~/$n.pre-restore-$STAMP, then symlink ~/$n -> ~/dotfiles/$n"
+      else note "preview: would symlink ~/$n -> ~/dotfiles/$n"; fi
+      made=$((made + 1)); continue
+    fi
+    if [ ! -e "$tgt" ] && [ ! -L "$tgt" ]; then warn "$HOME/dotfiles/$n is not there; skipped"; continue; fi
+    if [ -e "$dst" ] || [ -L "$dst" ]; then
+      mv -- "$dst" "$bak"
+      note "backed up ~/$n -> ~/$n.pre-restore-$STAMP"
+    fi
+    ln -s -- "$tgt" "$dst"
+    note "linked ~/$n -> ~/dotfiles/$n"
+    made=$((made + 1))
+  done <<<"$names"
+  if [ "$APPLY" = 1 ]; then ok "dotfile symlinks: $made created, $kept already correct"
+  else note "preview: $made symlink(s) would be created, $kept already correct"; fi
 }
 
 fstab_section() {
@@ -424,6 +510,7 @@ fi
 [ "$APPLY" = 1 ] || note "preview total: $TOTAL_FILES file(s) would change (restic preview lists snapshot entries instead)"
 [ "$KEPT_FOR_V2" -eq 0 ] || note "kept $KEPT_FOR_V2 minti3-managed script(s) in ~/.bin-personal as installed (use --overwrite-managed to replace)"
 
+dotfiles_section
 fix_perms
 cron_section
 [ "$SETUP_FSTAB" = 0 ] || fstab_section

@@ -52,6 +52,12 @@ EOT
 deb [signed-by=/etc/apt/keyrings/syncthing-archive-keyring.gpg] https://apt.syncthing.net/ syncthing stable
 EOT
 
+  # Brave (backup browser; Firefox stays the default). The keyring is already binary: copied as-is.
+  add_apt_key https://brave-browser-apt-release.s3.brave.com/brave-browser-archive-keyring.gpg /etc/apt/keyrings/brave-browser-archive-keyring.gpg armor
+  add_apt_source /etc/apt/sources.list.d/brave-browser-release.list <<EOT
+deb [signed-by=/etc/apt/keyrings/brave-browser-archive-keyring.gpg arch=amd64] https://brave-browser-apt-release.s3.brave.com/ stable main
+EOT
+
   # Grok Bot (same Anysphere key the official .deb uses; the package keeps this file updated)
   add_apt_key https://downloads.cursor.com/keys/anysphere.asc /usr/share/keyrings/grok-bot.gpg
   add_apt_source /etc/apt/sources.list.d/grok-bot.sources <<EOT

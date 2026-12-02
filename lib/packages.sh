@@ -38,7 +38,7 @@ PKGS_PROTON_TRAY=(libayatana-appindicator3-1 gir1.2-ayatanaappindicator3-0.1)
 # Third-party apt repos (added by scripts/20-apt-repos.sh)
 PKGS_THIRD_PARTY=(
   warp-terminal code sublime-text spotify-client tailscale syncthing
-  proton-vpn-gnome-desktop grok-bot
+  proton-vpn-gnome-desktop grok-bot brave-browser
 )
 
 # Flatpaks (Flathub)

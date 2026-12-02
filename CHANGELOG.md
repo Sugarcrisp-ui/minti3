@@ -1,6 +1,24 @@
 # Changelog
 
-## Unreleased – restore-data.sh upgrade (branch v2-rebuild)
+## Unreleased – post-VM fixes (branch v2-rebuild)
+
+Found by a clean Linux Mint VM run (48 pass, 5 warn, 0 fail) and the first i3 login.
+
+### Fixed
+- **Anki was never installed** on the desktop profile: the official tarball for tag `26.09.5` unpacks into `anki-26.9.5-linux-x86_64.tar/`, but the step did `cd anki-<tag>-linux-x86_64`. It now unpacks into its own folder, finds `install.sh` there and warns (instead of failing silently) if anything is off. `doctor.sh` also accepts `anki` in PATH and the `net.ankiweb.Anki` Flatpak.
+- **Polybar** printed `/bin/sh: ... venv/bin/python: not found` on a fresh install. The Gmail module (desktop and laptop configs) now has an `exec-if` guard: hidden and silent until `~/.config/polybar/scripts/venv/bin/python` and `gmail-unread.py` arrive (Syncthing or `restore-data.sh`), then it appears by itself.
+
+### Added
+- **Brave** (`brave-browser`) is back as the backup browser (Firefox stays the default): keyring `/etc/apt/keyrings/brave-browser-archive-keyring.gpg`, source `/etc/apt/sources.list.d/brave-browser-release.list`. It is no longer in the dropped list; `doctor.sh` checks it.
+- `restore-data.sh --restore-cron` reads the crontab from the restic snapshot (`~/.bin-personal/cron-backup/<user>.cron`, written by the nightly job), falling back to `ULTIMATE-*/user/cron/<user>.cron`.
+- `restore-data.sh` symlinks `~/dotfiles/.*` into `~/` (skips `.git`, `.Xauthority`, directories; correct links left alone; anything else backed up as `*.pre-restore-<timestamp>`; preview-only without `--apply`).
+- `install.sh` ends a real run by running `doctor.sh` (never fails the install) and its checklist reminds you to run `./restore-data.sh`.
+- README quick start installs `git` first (not on a fresh Mint).
+
+### Tests
+- Sandbox suite: 208 -> 258 checks (polybar guard, Brave, Anki step incl. the odd folder name, doctor auto-run, dotfile symlinks in preview/apply/backup/idempotency/laptop/restic, restic and ULTIMATE crontab restore).
+
+## Earlier – restore-data.sh upgrade (branch v2-rebuild)
 
 ### Changed
 - `restore-data.sh` now restores from the real backup drives:

@@ -96,7 +96,7 @@ else
   case $ed in *fresh*) pass "EDITOR=$ed" ;; *) wrn "EDITOR=$ed (expected fresh)" ;; esac
 fi
 chk_cmd warp-terminal "Warp terminal"; chk_cmd alacritty "Alacritty (backup terminal)"
-chk_cmd firefox "Firefox"; chk_cmd vlc "VLC"; chk_cmd spotify "Spotify (spotify-client)"
+chk_cmd firefox "Firefox"; chk_cmd brave-browser "Brave browser"; chk_cmd vlc "VLC"; chk_cmd spotify "Spotify (spotify-client)"
 chk_cmd rustdesk "RustDesk"; chk_cmd code "VS Code"; chk_cmd subl "Sublime Text"
 chk_cmd protonvpn-app "Proton VPN" warn; chk_cmd grok-bot "Grok Bot" warn
 chk_cmd restic "restic"; chk_cmd rclone "rclone"; chk_cmd timeshift "Timeshift"
@@ -130,7 +130,9 @@ if [ "$PROFILE" = laptop ]; then
   chk_cmd boltctl "Thunderbolt (bolt)" warn
 else
   chk_cmd solaar "Solaar"; chk_cmd calibre "Calibre"; chk_cmd shotcut "Shotcut"
-  if [ -x "$SYSROOT/usr/local/bin/anki" ] || have anki; then pass "Anki"; else wrn "Anki missing"; fi
+  if [ -x "$SYSROOT/usr/local/bin/anki" ] || have anki; then pass "Anki"
+  elif have flatpak && flatpak info net.ankiweb.Anki >/dev/null 2>&1; then pass "Anki (flatpak net.ankiweb.Anki)"
+  else wrn "Anki missing (re-run ./install.sh, or install the official tarball from apps.ankiweb.net)"; fi
   chk_file /usr/local/sbin/logitech-receiver-reset "receiver-reset helper"
   chk_file /etc/sudoers.d/logitech-receiver-reset "receiver-reset sudo rule"
   chk_exec "$HOME/.bin-personal/receiver-reset.sh" "receiver-reset.sh"
@@ -146,9 +148,7 @@ else wrn "dropped packages still installed: ${left[*]} (remove manually if unuse
 for d in "$HOME/github-repos/epub_to_audiobook" "$HOME/i3ipc-venv" "$HOME/autotiling"; do
   [ -e "$d" ] && wrn "leftover from v1: ${d/#$HOME/\~} (safe to delete once v2 works)"
 done
-for f in /etc/apt/sources.list.d/docker.list /etc/apt/sources.list.d/brave-browser-release.list; do
-  [ -e "$SYSROOT$f" ] && wrn "leftover apt source: $f"
-done
+[ -e "$SYSROOT/etc/apt/sources.list.d/docker.list" ] && wrn "leftover apt source: /etc/apt/sources.list.d/docker.list"
 
 say
 say "Summary: $NP pass, $NW warn, $NF fail"

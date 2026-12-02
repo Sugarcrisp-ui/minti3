@@ -94,7 +94,7 @@ say "Plan:"
 if [ "$ONLY_FILES" = 1 ]; then
   note "1. Config pack for '$PROFILE' under $HOME (managed files backed up first)"
 else
-  [ "$SKIP_PACKAGES" = 1 ] || note "1. apt: core i3 session + shared apps; vendor repos (Warp, VS Code, Sublime, Spotify, Tailscale, Syncthing, Proton VPN, Grok Bot)"
+  [ "$SKIP_PACKAGES" = 1 ] || note "1. apt: core i3 session + shared apps; vendor repos (Warp, VS Code, Sublime, Spotify, Brave, Tailscale, Syncthing, Proton VPN, Grok Bot)"
   [ "$SKIP_PACKAGES" = 1 ] || note "2. Fresh + RustDesk (.deb), Bitwarden + Telegram (Flatpak), i3lock-color, betterlockscreen, i3-logout, fonts"
   note "3. Config pack for '$PROFILE' under $HOME (managed files backed up first, seeds only if absent)"
   note "4. '$PROFILE' system bits ($([ "$PROFILE" = laptop ] && echo 'video group, mute-LED udev rule, WiFi powersave off' || echo 'receiver-reset sudo rule, bt-auto-sbc service'))"
@@ -143,9 +143,18 @@ if [ "$DRY_RUN" = 1 ]; then
 else
   ok "minti3 v$MINTI3_VERSION install complete ($PROFILE). Log: $LOG_FILE"
   [ -z "$BACKUP_DIR" ] || note "Backups of replaced files: $BACKUP_DIR"
-  note "Next: ./doctor.sh, then log out and pick the i3 session (see README 'After install')."
+  note "Next steps:"
+  note "  1. Review the doctor summary below (re-run any time: ./doctor.sh)."
+  note "  2. Restore your personal data from the backup drives: ./restore-data.sh (preview), then ./restore-data.sh --apply"
+  note "  3. Log out and pick the i3 session (see README 'After install')."
 fi
 if [ "${#WARNINGS[@]}" -gt 0 ]; then
   say; warn_count=${#WARNINGS[@]}; say "$warn_count warning(s):"
   for w in "${WARNINGS[@]}"; do note "- $w"; done
+fi
+
+# Real runs end with the verification summary (never fails the install itself).
+if [ "$DRY_RUN" != 1 ]; then
+  say; info "Verifying the install (doctor.sh)"
+  "$ROOT_DIR/doctor.sh" --profile "$PROFILE" || true   # read-only; its exit code never fails the install
 fi
