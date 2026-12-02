@@ -82,7 +82,7 @@ ITEMS_SHARED=(
   .config/betterlockscreen .config/i3-logout .config/bluetooth-connect
 )
 ITEMS_DESKTOP=(
-  Calibre-Library Audiobooks Trading
+  Calibre-Library Trading .local/share/Anki2
   .hermes/memories .hermes/topic-memory .hermes/state.db .hermes/state.db-shm .hermes/state.db-wal
   .hermes/config.yaml .hermes/SOUL.md .hermes/auth.json
   .config/calibre .config/Meltytech .config/solaar
@@ -215,7 +215,7 @@ maybe_save_password() {
 # Home directory the snapshot was taken from (restic stores absolute paths).
 detect_snapshot_home() {
   [ -z "$SNAP_HOME_OVERRIDE" ] || { SNAP_HOME=${SNAP_HOME_OVERRIDE%/}; return 0; }
-  local json p re='^(.+)/(Documents|Pictures|Videos|Desktop|Downloads|Calibre-Library|Audiobooks|Trading|github-repos|dotfiles|Appimages|\.bin-personal|\.ssh|\.gnupg|\.mozilla|\.config|\.hermes|\.local/share/applications)(/.*)?$'
+  local json p re='^(.+)/(Documents|Pictures|Videos|Desktop|Downloads|Calibre-Library|Trading|github-repos|dotfiles|Appimages|\.bin-personal|\.ssh|\.gnupg|\.mozilla|\.config|\.hermes|\.local/share/applications|\.local/share/Anki2)(/.*)?$'
   json=$(R snapshots "$SNAPSHOT" --json 2>/dev/null) || return 1
   while IFS= read -r p; do
     p=${p//\"/}
@@ -406,7 +406,7 @@ resolve_source
 say "restore-data: $MODE_NAME"
 say "  into $HOME   profile: $PROFILE   $([ "$APPLY" = 1 ] && echo 'APPLY' || echo 'PREVIEW only – add --apply to restore')"
 if [ "$PROFILE" = laptop ]; then
-  note "laptop: skipping desktop-only data (Calibre-Library, Audiobooks, Trading, ~/.hermes, backup crons, fstab mounts)."
+  note "laptop: skipping desktop-only data (Calibre-Library, Trading, ~/.local/share/Anki2, ~/.hermes, backup crons, fstab mounts)."
   note "Syncthing will bring the shared ~/.config, ~/.bin-personal and ~/dotfiles once paired."
 fi
 if [ "$APPLY" = 1 ] && [ "$ASSUME_YES" != 1 ] && [ -t 0 ]; then

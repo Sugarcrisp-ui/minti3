@@ -185,7 +185,7 @@ The password is never echoed, logged or passed on a command line. The repository
 
 * both profiles: Documents, Pictures, Videos, Desktop, Downloads, Appimages, github-repos, dotfiles,
   `~/.bin-personal` (your custom scripts incl. `switchtohdmi.sh`), `.ssh`, `.gnupg`, `.mozilla`, WebApp launchers
-* desktop only: Calibre-Library, Audiobooks, Trading, `~/.hermes` (memories, topic-memory, state.db*, config.yaml, SOUL.md, auth.json),
+* desktop only: Calibre-Library, Trading, `~/.local/share/Anki2`, `~/.hermes` (memories, topic-memory, state.db*, config.yaml, SOUL.md, auth.json),
   desktop app data in `~/.config`, optional backup crons and fstab mounts
 * laptop: skips the desktop-only data; Syncthing then brings the shared `~/.config`, `~/.bin-personal` and `~/dotfiles`
 * `~/.config`: only app data (rclone, calibre, Meltytech/Shotcut, warp-terminal, polybar/scripts incl. the Gmail module and its venv, qBittorrent, …).

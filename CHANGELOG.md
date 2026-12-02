@@ -9,7 +9,7 @@
   - The restic password comes from `$RESTIC_PASSWORD_FILE`, `~/.restic-password` or a hidden prompt, and can be saved afterwards (mode 600). It is never printed or logged.
   - restic restores into a temporary stage, which is merged with a safe rsync (no `--delete`, overwritten files kept as `*.pre-restore-<timestamp>`) and removed on exit.
   - Preview by default; v2-managed configs and `~/.bin-personal` scripts are never clobbered (`--overwrite-managed` to override).
-  - Profile-aware folder sets: the laptop skips Calibre-Library, Audiobooks, Trading, `~/.hermes`, crons and fstab.
+  - Profile-aware folder sets: the laptop skips Calibre-Library, Trading, `~/.local/share/Anki2`, `~/.hermes`, crons and fstab.
   - Safe selective `~/.config` restore of app data only.
   - Automatic `.ssh` and `.gnupg` permission fix.
   - `--restore-cron` (merges the ULTIMATE crontab) and `--setup-fstab` (UUID, `nofail,noatime` entries for `backup` and `backup2`).

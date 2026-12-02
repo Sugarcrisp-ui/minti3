@@ -185,7 +185,7 @@ check "nothing installed after the refusal" bash -c "! grep -qE '^apt-get instal
 mk_home_tree() {
   local h=$1 f
   mkdir -p "$h"/{Documents,Videos,Desktop,Downloads,Appimages,Pictures,github-repos/r,dotfiles,.bin-personal,.ssh,.gnupg/private-keys-v1.d,.mozilla/firefox/p,.local/share/applications}
-  mkdir -p "$h"/.config/{i3,polybar/scripts,rclone,calibre,Meltytech,warp-terminal,qBittorrent,dunst} "$h"/{Calibre-Library,Audiobooks,Trading}
+  mkdir -p "$h"/.config/{i3,polybar/scripts,rclone,calibre,Meltytech,warp-terminal,qBittorrent,dunst} "$h"/{Calibre-Library,Trading,.local/share/Anki2/User1}
   mkdir -p "$h"/.hermes/{memories,topic-memory}
   echo "BACKUP doc a" >"$h/Documents/a.txt"; echo "BACKUP doc b" >"$h/Documents/b.txt"
   echo v >"$h/Videos/v.mp4"; echo d >"$h/Desktop/d.txt"; echo dl >"$h/Downloads/dl.txt"; echo ai >"$h/Appimages/x.AppImage"
@@ -198,7 +198,7 @@ mk_home_tree() {
   echo "BACKUP I3" >"$h/.config/i3/config"; echo "BACKUP gmail" >"$h/.config/polybar/scripts/gmail-unread.py"; echo "OLD apt" >"$h/.config/polybar/scripts/apt-updates.sh"
   echo "TOKEN-NOT-PRINTED" >"$h/.config/rclone/rclone.conf"; echo c >"$h/.config/calibre/global.py"; echo m >"$h/.config/Meltytech/s.conf"
   echo "OLD prefs" >"$h/.config/warp-terminal/user_preferences.json"; echo q >"$h/.config/qBittorrent/q.conf"; echo "BACKUP dunst" >"$h/.config/dunst/dunstrc"
-  echo book >"$h/Calibre-Library/book.epub"; echo aud >"$h/Audiobooks/a.m4b"; echo t >"$h/Trading/t.csv"
+  echo book >"$h/Calibre-Library/book.epub"; echo deck >"$h/.local/share/Anki2/User1/collection.anki2"; echo t >"$h/Trading/t.csv"
   echo mem >"$h/.hermes/memories/m.md"; echo top >"$h/.hermes/topic-memory/t.md"
   for f in state.db state.db-shm state.db-wal config.yaml SOUL.md auth.json; do echo "$f" >"$h/.hermes/$f"; done
   echo "junk-not-in-backup-list" >"$h/.hermes/sessions.log"
@@ -253,7 +253,7 @@ check "polybar gmail module restored (fill-in)" grep -qx "BACKUP gmail" "$HOME/.
 check "existing v2 polybar script kept" grep -qx "V2 apt" "$HOME/.config/polybar/scripts/apt-updates.sh"
 check "existing warp prefs kept" grep -qx "NEW prefs" "$HOME/.config/warp-terminal/user_preferences.json"
 check "WebApp launcher restored, v2 revpdf.desktop kept" bash -c "[ -f '$HOME/.local/share/applications/WebApp-x.desktop' ] && grep -qx 'V2 revpdf' '$HOME/.local/share/applications/revpdf.desktop'"
-check "desktop-only data restored (Calibre-Library Audiobooks Trading)" bash -c "cd '$HOME' && [ -f Calibre-Library/book.epub ] && [ -f Audiobooks/a.m4b ] && [ -f Trading/t.csv ]"
+check "desktop-only data restored (Calibre-Library Trading Anki2)" bash -c "cd '$HOME' && [ -f Calibre-Library/book.epub ] && [ -f .local/share/Anki2/User1/collection.anki2 ] && [ -f Trading/t.csv ]"
 check "desktop config restored (calibre, Meltytech)" bash -c "[ -f '$HOME/.config/calibre/global.py' ] && [ -f '$HOME/.config/Meltytech/s.conf' ]"
 check "hermes: only the listed items restored" bash -c "cd '$HOME/.hermes' && [ -f memories/m.md ] && [ -f topic-memory/t.md ] && [ -f state.db ] && [ -f state.db-wal ] && [ -f config.yaml ] && [ -f SOUL.md ] && [ -f auth.json ] && [ ! -e sessions.log ]"
 check ".ssh dir 700" [ "$(perm "$HOME/.ssh")" = 700 ]
@@ -280,7 +280,7 @@ new_env rd-lap laptop; U=$(id -un); mk_ultimate "$MINTI3_MEDIA_DIR" "$U"; mk_liv
 check "laptop apply exits 0" [ "$rc" -eq 0 ]
 check "laptop mentions Syncthing" has "$OUT" "Syncthing"
 check "laptop restored shared data" bash -c "cd '$HOME' && [ -f Documents/b.txt ] && [ -f Videos/v.mp4 ] && [ -f .ssh/id_ed25519 ] && [ -f .config/rclone/rclone.conf ] && [ -f .bin-personal/switchtohdmi.sh ]"
-check "laptop skips Calibre-Library/Audiobooks/Trading" bash -c "cd '$HOME' && [ ! -e Calibre-Library ] && [ ! -e Audiobooks ] && [ ! -e Trading ]"
+check "laptop skips Calibre-Library/Trading/Anki2" bash -c "cd '$HOME' && [ ! -e Calibre-Library ] && [ ! -e .local/share/Anki2 ] && [ ! -e Trading ]"
 check "laptop skips ~/.hermes and desktop app configs" bash -c "cd '$HOME' && [ ! -e .hermes ] && [ ! -e .config/calibre ] && [ ! -e .config/Meltytech ]"
 check "laptop does not touch the crontab" bash -c "! grep -q '^crontab' '$STUB_STATE/calls.log'"
 check "laptop does not touch fstab" [ ! -e "$MINTI3_FSTAB" ]
