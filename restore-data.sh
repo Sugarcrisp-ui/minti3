@@ -1,57 +1,437 @@
 #!/usr/bin/env bash
-# restore-data.sh – OPTIONAL: copy your personal data back from a backup of your home folder.
-# Never run by install.sh. Dry-run by default; nothing is deleted (no rsync --delete);
-# any file it would overwrite is kept as <name>.pre-restore-<date>.
+# restore-data.sh – OPTIONAL: bring your personal data back from your external backup drives.
+# Never run by install.sh. PREVIEW by default; nothing is written until you pass --apply.
+# Never uses rsync --delete. Any file it overwrites is kept as <name>.pre-restore-<timestamp>.
 #
-#   ./restore-data.sh --from /media/$USER/backup/home              # preview (default)
-#   ./restore-data.sh --from /media/$USER/backup/home --apply      # really copy
-#   ./restore-data.sh --from ... --only "Documents Pictures" --apply
+#   ./restore-data.sh                                   # preview, auto-detect source + profile
+#   ./restore-data.sh --apply                           # really restore
+#   ./restore-data.sh --source restic  [--snapshot latest|<id>] [--from <repo>]
+#   ./restore-data.sh --source ultimate [--from <backup2 | ULTIMATE-DATE | home-dir>]
+#   ./restore-data.sh --profile desktop|laptop          # default: auto-detected (hardware)
+#   ./restore-data.sh --only "Documents .ssh" | --also "Some/Folder"   (paths relative to $HOME)
+#   ./restore-data.sh --restore-cron                    # desktop: merge the crontab from ULTIMATE-*
+#   ./restore-data.sh --setup-fstab                     # desktop: add nofail mounts for backup/backup2
+#   ./restore-data.sh --overwrite-managed               # also replace minti3-managed configs/scripts
+#   ./restore-data.sh --save-password --yes             # save the restic password without asking
 #
-# Default folders: Documents Pictures Music Videos Desktop Appimages dotfiles .bin-personal
-# Add more with --also "github-repos .ssh" (copied as-is; contents are never printed).
+# Sources: restic (primary, /media/$USER/backup/restic-repo, password from Bitwarden ->
+# ~/.restic-password) and the weekly rsync mirror ULTIMATE-* (fallback, plain files).
+# The password is read hidden, kept only in a 0600 temp file, and never printed or logged.
 set -euo pipefail
 
 ROOT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck source=lib/common.sh
 . "$ROOT_DIR/lib/common.sh"
 
-SRC='' APPLY=0
-DIRS=(Documents Pictures Music Videos Desktop Appimages dotfiles .bin-personal)
+SOURCE=auto FROM='' SNAPSHOT=latest SNAP_HOME_OVERRIDE='' PROFILE=''
+APPLY=0 RESTORE_CRON=0 SETUP_FSTAB=0 OVERWRITE_MANAGED=0 SAVE_PW=0
+ONLY='' ALSO=''
 while [ $# -gt 0 ]; do
   case $1 in
-    --from) SRC=${2:-}; shift 2 ;;
+    --source) SOURCE=${2:-}; shift 2 ;;
+    --from) FROM=${2:-}; shift 2 ;;
+    --snapshot) SNAPSHOT=${2:-}; shift 2 ;;
+    --snapshot-home) SNAP_HOME_OVERRIDE=${2:-}; shift 2 ;;
+    --profile) PROFILE=${2:-}; shift 2 ;;
     --apply) APPLY=1; shift ;;
     --dry-run) APPLY=0; shift ;;
-    --only) read -r -a DIRS <<<"${2:-}"; shift 2 ;;
-    --also) read -r -a _more <<<"${2:-}"; DIRS+=("${_more[@]}"); shift 2 ;;
-    -h | --help) sed -n '2,12p' "$0"; exit 0 ;;
-    *) die "Unknown option: $1" ;;
+    --yes | -y) ASSUME_YES=1; shift ;;
+    --only) ONLY=${2:-}; shift 2 ;;
+    --also) ALSO="$ALSO ${2:-}"; shift 2 ;;
+    --restore-cron) RESTORE_CRON=1; shift ;;
+    --setup-fstab) SETUP_FSTAB=1; shift ;;
+    --overwrite-managed) OVERWRITE_MANAGED=1; shift ;;
+    --save-password) SAVE_PW=1; shift ;;
+    -h | --help) sed -n '2,22p' "$0"; exit 0 ;;
+    *) die "Unknown option: $1 (see --help)" ;;
   esac
 done
 
 minti3_init_paths
 preflight_not_root
-[ -n "$SRC" ] || die "Give the backup location explicitly: --from /path/to/home-backup"
-[ -d "$SRC" ] || die "Not a directory: $SRC"
-SRC=$(cd -- "$SRC" && pwd)
-[ "$SRC" != "$HOME" ] || die "--from must not be your live home folder."
+case $SOURCE in auto | restic | ultimate) ;; *) die "--source must be auto, restic or ultimate" ;; esac
+[ -n "$PROFILE" ] || PROFILE=$(detect_profile)
+case $PROFILE in desktop | laptop) ;; *) die "--profile must be desktop or laptop" ;; esac
 command -v rsync >/dev/null 2>&1 || die "rsync is required (sudo apt install rsync)."
 
+ME=$(id -un)
+MEDIA=${MINTI3_MEDIA_DIR:-/media/$ME}
 STAMP=$(date +%Y%m%d-%H%M%S)
-OPTS=(-a --human-readable --backup "--suffix=.pre-restore-$STAMP" --exclude='.cache/' --exclude='*.sync-conflict-*' --exclude='.stversions/')
-[ "$APPLY" = 1 ] || OPTS+=(--dry-run --itemize-changes)
+STAGE='' PWTMP='' PWFILE='' PW_PROMPTED=0 ULT_ROOT='' SRC_HOME='' SNAP_HOME='' REPO=''
+MODE_NAME=''
 
-say "restore-data: $SRC  ->  $HOME   ($([ "$APPLY" = 1 ] && echo APPLY || echo 'preview only; add --apply to copy'))"
-for d in "${DIRS[@]}"; do
-  case $d in */* | .. | . | '') warn "skipping unsupported name: '$d' (top-level folder names only)"; continue ;; esac
-  if [ ! -e "$SRC/$d" ]; then note "not in backup: $d"; continue; fi
-  info "$d"
-  if [ "$APPLY" = 1 ]; then
-    rsync "${OPTS[@]}" -- "$SRC/$d" "$HOME/"
+cleanup() {
+  [ -z "$PWTMP" ] || rm -f -- "$PWTMP"
+  if [ -n "$STAGE" ] && [ -d "$STAGE" ]; then chmod -R u+rwX -- "$STAGE" 2>/dev/null || true; rm -rf -- "$STAGE"; fi
+  [ -z "${DL_DIR:-}" ] || rm -rf -- "$DL_DIR"
+  return 0
+}
+trap cleanup EXIT
+
+# ------------------------------------------------------------ what to restore ----
+# Paths relative to $HOME. Same folders the nightly restic job and ultimatebackup.sh cover.
+ITEMS_SHARED=(
+  Documents Pictures Videos Desktop Downloads Appimages github-repos dotfiles
+  .bin-personal .ssh .gnupg .mozilla .local/share/applications
+  # app data under ~/.config that Syncthing does NOT carry (see ~/.config/.stignore)
+  .config/rclone .config/Code .config/sublime-text .config/sublime-merge .config/vlc
+  .config/copyq .config/geany .config/fresh .config/micro .config/flameshot .config/gh
+  .config/rustdesk .config/spotify .config/qBittorrent .config/Proton ".config/Proton Mail"
+  # fill-in-only (never replace what minti3 or Syncthing already put there)
+  .config/warp-terminal .config/polybar/scripts .config/systemd .config/autostart
+  .config/betterlockscreen .config/i3-logout .config/bluetooth-connect
+)
+ITEMS_DESKTOP=(
+  Calibre-Library Audiobooks Trading
+  .hermes/memories .hermes/topic-memory .hermes/state.db .hermes/state.db-shm .hermes/state.db-wal
+  .hermes/config.yaml .hermes/SOUL.md .hermes/auth.json
+  .config/calibre .config/Meltytech .config/solaar
+)
+ITEMS_MANAGED_EXTRA=(.config/i3 .config/polybar .config/rofi .config/dunst .config/alacritty)
+
+# keep = only add what is missing (rsync --ignore-existing); merge = overwrite, old copy kept
+item_mode() {
+  case $1 in
+    .config/warp-terminal | .config/polybar/scripts | .config/systemd | .config/autostart | \
+    .config/betterlockscreen | .config/i3-logout | .config/bluetooth-connect | .local/share/applications) echo keep ;;
+    *) echo merge ;;
+  esac
+}
+
+build_items() {
+  ITEMS=()
+  if [ -n "$ONLY" ]; then
+    read -r -a ITEMS <<<"$ONLY"
   else
-    n=$(rsync "${OPTS[@]}" -- "$SRC/$d" "$HOME/" | grep -c '^[<>c]f' || true)
-    note "$n file(s) would be copied or updated"
+    ITEMS=("${ITEMS_SHARED[@]}")
+    [ "$PROFILE" = desktop ] && ITEMS+=("${ITEMS_DESKTOP[@]}")
+    [ "$OVERWRITE_MANAGED" = 1 ] && ITEMS+=("${ITEMS_MANAGED_EXTRA[@]}")
   fi
-done
-if [ "$APPLY" = 1 ]; then ok "Restore complete. Overwritten files were kept as *.pre-restore-$STAMP"
-else ok "Preview complete – nothing was changed."; fi
+  if [ -n "${ALSO// /}" ]; then local a; read -r -a _also <<<"$ALSO"; for a in "${_also[@]}"; do ITEMS+=("$a"); done; fi
+  local i
+  for i in "${ITEMS[@]}"; do
+    case $i in /* | .. | ../* | */../* | */.. | '') die "Unsupported path (must be relative to \$HOME, no '..'): '$i'" ;; esac
+  done
+}
+
+# ------------------------------------------------------------ source detection ----
+is_restic_repo() { [ -f "$1/config" ] && [ -d "$1/keys" ] && [ -d "$1/snapshots" ]; }
+
+newest_ultimate() { # newest ULTIMATE-* directory under $1 (empty if none)
+  local d best=''
+  for d in "$1"/ULTIMATE-*; do [ -d "$d" ] && best=$d; done   # glob sorts by name = by date
+  printf '%s' "$best"
+}
+
+# Fills ULT_ROOT (the ULTIMATE-DATE dir, or '' for a plain home dir) and SRC_HOME.
+resolve_ultimate() {
+  local p=$1 n
+  [ -d "$p" ] || die "Not a directory: $p"
+  p=$(cd -- "$p" && pwd)
+  if [ ! -d "$p/user/home" ]; then
+    n=$(newest_ultimate "$p")
+    [ -z "$n" ] || p=$n
+  fi
+  if [ -d "$p/user/home" ]; then
+    ULT_ROOT=$p
+    if [ -d "$p/user/home/$ME" ]; then SRC_HOME="$p/user/home/$ME"
+    else
+      local homes=() h
+      for h in "$p"/user/home/*/; do [ -d "$h" ] && homes+=("${h%/}"); done
+      [ "${#homes[@]}" -eq 1 ] || die "Cannot tell which home to use in $p/user/home (found ${#homes[@]}); pass --from <that home dir>."
+      SRC_HOME=${homes[0]}
+    fi
+  else
+    ULT_ROOT=''; SRC_HOME=$p      # a plain copy of a home folder (v2.0 behaviour)
+  fi
+  [ "$SRC_HOME" != "$HOME" ] || die "The backup source must not be your live home folder."
+}
+
+resolve_source() {
+  local r="$MEDIA/backup/restic-repo"
+  if [ "$SOURCE" = auto ]; then
+    if [ -n "$FROM" ]; then
+      if is_restic_repo "$FROM"; then SOURCE=restic; else SOURCE=ultimate; fi
+    elif is_restic_repo "$r" && command -v restic >/dev/null 2>&1; then SOURCE=restic
+    elif [ -n "$(newest_ultimate "$MEDIA/backup2")" ]; then SOURCE=ultimate
+    elif is_restic_repo "$r"; then die "Found $r but restic is not installed (sudo apt install restic), and no ULTIMATE-* mirror under $MEDIA/backup2."
+    else die "No backup found: looked for $r and $MEDIA/backup2/ULTIMATE-*. Plug in/mount the drives or use --from."
+    fi
+  fi
+  if [ "$SOURCE" = restic ]; then
+    command -v restic >/dev/null 2>&1 || die "restic is not installed (sudo apt install restic)."
+    REPO=${FROM:-$r}
+    is_restic_repo "$REPO" || die "Not a restic repository: $REPO"
+    MODE_NAME="restic repo $REPO (snapshot $SNAPSHOT)"
+  else
+    resolve_ultimate "${FROM:-$MEDIA/backup2}"
+    if [ -n "$ULT_ROOT" ]; then MODE_NAME="ULTIMATE mirror $ULT_ROOT"; else MODE_NAME="plain home backup $SRC_HOME"; fi
+  fi
+}
+
+# ------------------------------------------------------------ restic helpers ----
+ask() { # ask "question [y/N]" default(y|n)   (--yes answers yes)
+  [ "$ASSUME_YES" = 1 ] && return 0
+  local r=''
+  printf '%s ' "$1" >&2
+  read -r r || r=''
+  case ${r:-$2} in y | Y | yes | YES) return 0 ;; *) return 1 ;; esac
+}
+
+R() { restic --no-lock -r "$REPO" --password-file "$PWFILE" "$@"; }
+
+setup_restic_password() {
+  if [ -n "${RESTIC_PASSWORD_FILE:-}" ]; then
+    [ -r "$RESTIC_PASSWORD_FILE" ] || die "RESTIC_PASSWORD_FILE is set but not readable."
+    PWFILE=$RESTIC_PASSWORD_FILE
+  elif [ -r "$HOME/.restic-password" ]; then
+    PWFILE="$HOME/.restic-password"
+  else
+    local pw=''
+    info "No ~/.restic-password yet. Open Bitwarden and copy your restic repository password."
+    read -rsp "Restic repository password (hidden): " pw || true
+    printf '\n' >&2
+    [ -n "$pw" ] || die "No password entered."
+    PWTMP=$(umask 077 && mktemp "${TMPDIR:-/tmp}/minti3-restic-pw.XXXXXX")
+    ( umask 077; printf '%s\n' "$pw" >"$PWTMP" )
+    pw=''
+    PWFILE=$PWTMP; PW_PROMPTED=1
+  fi
+}
+
+maybe_save_password() {
+  [ "$PW_PROMPTED" = 1 ] || return 0
+  if [ "$APPLY" != 1 ]; then note "preview: the password was not saved (use --apply to save it to ~/.restic-password)"; return 0; fi
+  [ ! -e "$HOME/.restic-password" ] || return 0
+  if [ "$SAVE_PW" = 1 ] || { [ "$ASSUME_YES" != 1 ] && ask "Save it to ~/.restic-password (chmod 600) so the nightly restic backup works right away? [Y/n]" y; }; then
+    ( umask 077; cat -- "$PWFILE" >"$HOME/.restic-password" )
+    chmod 600 -- "$HOME/.restic-password"
+    ok "saved ~/.restic-password (mode 600)"
+  else
+    note "not saved; create ~/.restic-password yourself before the nightly backup runs"
+  fi
+}
+
+# Home directory the snapshot was taken from (restic stores absolute paths).
+detect_snapshot_home() {
+  [ -z "$SNAP_HOME_OVERRIDE" ] || { SNAP_HOME=${SNAP_HOME_OVERRIDE%/}; return 0; }
+  local json p re='^(.+)/(Documents|Pictures|Videos|Desktop|Downloads|Calibre-Library|Audiobooks|Trading|github-repos|dotfiles|Appimages|\.bin-personal|\.ssh|\.gnupg|\.mozilla|\.config|\.hermes|\.local/share/applications)(/.*)?$'
+  json=$(R snapshots "$SNAPSHOT" --json 2>/dev/null) || return 1
+  while IFS= read -r p; do
+    p=${p//\"/}
+    if [[ $p =~ $re ]]; then SNAP_HOME=${BASH_REMATCH[1]}; return 0; fi
+  done < <(grep -oE '"/[^"]*"' <<<"$json" || true)
+  return 1
+}
+
+prepare_restic() {
+  setup_restic_password
+  local out
+  if ! out=$(R snapshots "$SNAPSHOT" 2>&1); then
+    err "Cannot open the restic repository or snapshot '$SNAPSHOT':"
+    printf '%s\n' "$out" | tail -n 4 >&2
+    die "Check the password (Bitwarden), the drive, and the --snapshot value."
+  fi
+  ok "restic repo opened; snapshot $SNAPSHOT found"
+  printf '%s\n' "$out" | tail -n 4 | sed 's/^/     /'
+  detect_snapshot_home || die "Could not work out the home folder inside the snapshot; pass --snapshot-home /home/<user>."
+  note "snapshot home folder: $SNAP_HOME  ->  restoring into $HOME"
+  maybe_save_password
+}
+
+# ------------------------------------------------------------ merging ----
+# Existing minti3-managed ~/.bin-personal files are excluded so fresh v2 scripts stay;
+# everything else in .bin-personal (switchtohdmi.sh, your own scripts) is restored.
+BIN_EXCLUDES=()
+build_bin_excludes() {
+  BIN_EXCLUDES=()
+  [ "$OVERWRITE_MANAGED" != 1 ] || return 0
+  local dst rel
+  while IFS='|' read -r _ dst _ _; do
+    case $dst in "$HOME/.bin-personal/"*)
+      rel=${dst#"$HOME"/}
+      if [ -e "$dst" ]; then BIN_EXCLUDES+=("--exclude=/$rel"); fi ;;
+    esac
+  done < <(minti3_file_map "$PROFILE")
+  return 0
+}
+
+RSYNC_BASE=(-a --human-readable --exclude=.cache/ '--exclude=*.sync-conflict-*' --exclude=.stversions/)
+TOTAL_FILES=0 KEPT_FOR_V2=0
+
+# merge_item SRC_ROOT REL  (SRC_ROOT/REL is a file or dir; result goes to $HOME/REL)
+merge_item() {
+  local root=$1 rel=$2 src mode opts n parent
+  src="$root/$rel"
+  if [ ! -e "$src" ] && [ ! -L "$src" ]; then note "not in backup: $rel"; return 0; fi
+  mode=$(item_mode "$rel")
+  parent=$(dirname -- "$rel")
+  opts=("${RSYNC_BASE[@]}")
+  if [ "$mode" = keep ]; then opts+=(--ignore-existing); else opts+=(--backup "--suffix=.pre-restore-$STAMP"); fi
+  [ "$rel" != .bin-personal ] || opts+=("${BIN_EXCLUDES[@]}")
+  [ "$rel" != .bin-personal ] || KEPT_FOR_V2=${#BIN_EXCLUDES[@]}
+  if [ "$APPLY" = 1 ]; then
+    mkdir -p -- "$HOME/$parent"
+    rsync "${opts[@]}" -- "$src" "$HOME/$parent/"
+    note "restored: $rel ($mode)"
+  else
+    n=$(rsync "${opts[@]}" --dry-run --itemize-changes -- "$src" "$HOME/$parent/" | grep -c '^[<>c]f' || true)
+    note "$rel: $n file(s) would be copied or updated ($mode)"
+    TOTAL_FILES=$((TOTAL_FILES + n))
+  fi
+}
+
+restore_from_ultimate() {
+  local rel
+  for rel in "${ITEMS[@]}"; do merge_item "$SRC_HOME" "$rel"; done
+}
+
+restore_from_restic() {
+  local rel stagepath cnt
+  if [ "$APPLY" = 1 ]; then
+    mkdir -p -- "$STATE_DIR"
+    STAGE=$(mktemp -d "$STATE_DIR/restore-stage.XXXXXX")
+    chmod 700 -- "$STAGE"
+  fi
+  for rel in "${ITEMS[@]}"; do
+    if [ "$APPLY" = 1 ]; then
+      R restore "$SNAPSHOT" --target "$STAGE" --include "$SNAP_HOME/$rel" >/dev/null || die "restic restore failed for $rel"
+      stagepath="$STAGE$SNAP_HOME"
+      merge_item "$stagepath" "$rel"
+      # one item at a time keeps the temporary space needed small
+      chmod -R u+rwX -- "$STAGE" 2>/dev/null || true
+      find "$STAGE" -mindepth 1 -delete
+    else
+      cnt=$(R ls -q "$SNAPSHOT" "$SNAP_HOME/$rel" 2>/dev/null | grep -c . || true)
+      if [ "$cnt" -gt 0 ]; then note "$rel: $cnt entr(ies) in the snapshot would be restored ($(item_mode "$rel"))"
+      else note "not in snapshot: $rel"; fi
+    fi
+  done
+}
+
+# ------------------------------------------------------------ post-restore ----
+fix_perms() {
+  local d
+  for d in .ssh .gnupg; do
+    [ -d "$HOME/$d" ] || continue
+    case " ${ITEMS[*]} " in *" $d "*) ;; *) continue ;; esac
+    if [ "$APPLY" != 1 ]; then note "would fix permissions on ~/$d (dir 700, files 600, *.pub 644)"; continue; fi
+    chmod 700 -- "$HOME/$d"
+    find "$HOME/$d" -mindepth 1 -type d -exec chmod 700 {} +
+    find "$HOME/$d" -type f -exec chmod 600 {} +
+    if [ "$d" = .ssh ]; then find "$HOME/$d" -type f -name '*.pub' -exec chmod 644 {} +; fi
+    note "fixed permissions on ~/$d"
+  done
+}
+
+find_cron_file() { # prints the cron file path for this user, or nothing
+  local root=$ULT_ROOT f
+  [ -n "$root" ] || { root=$(newest_ultimate "$MEDIA/backup2"); }
+  [ -n "$root" ] || return 0
+  f="$root/user/cron/$ME.cron"
+  if [ -f "$f" ]; then printf '%s' "$f"; return 0; fi
+  local all=() c
+  for c in "$root"/user/cron/*.cron; do [ -f "$c" ] && all+=("$c"); done
+  [ "${#all[@]}" -eq 1 ] && printf '%s' "${all[0]}"
+  return 0
+}
+
+cron_section() {
+  info "Crontab"
+  if [ "$PROFILE" != desktop ]; then note "laptop profile: backup crons are not restored (they belong to the desktop)"; return 0; fi
+  local f; f=$(find_cron_file)
+  if [ -z "$f" ]; then
+    [ "$RESTORE_CRON" = 0 ] || warn "--restore-cron: no user/cron/*.cron found in an ULTIMATE-* mirror (the restic backup has no crontab)."
+    return 0
+  fi
+  local lines; lines=$(grep -cvE '^[[:space:]]*(#|$)' "$f" || true)
+  note "crontab in backup: $f ($lines active line(s))"
+  if [ "$RESTORE_CRON" = 0 ]; then
+    if [ "$APPLY" = 1 ] && [ -t 0 ] && ask "Merge this crontab into your user crontab? [y/N]" n; then RESTORE_CRON=1
+    else note "not restored (add --restore-cron to merge it)"; return 0; fi
+  fi
+  grep -vE '^[[:space:]]*(#|$)' "$f" | grep -viE 'pass(word|wd)?=|token|secret|api[_-]?key' | sed 's/^/       | /' || true
+  if [ "$APPLY" != 1 ]; then note "preview: would merge these lines into your crontab (existing lines kept, duplicates skipped)"; return 0; fi
+  command -v crontab >/dev/null 2>&1 || { warn "crontab command not found; skipped"; return 0; }
+  ask "Install/merge the crontab now? [y/N]" n || { note "crontab left alone"; return 0; }
+  mkdir -p -- "$STATE_DIR"
+  local cur new; cur=$(mktemp); new=$(mktemp)
+  crontab -l >"$cur" 2>/dev/null || true
+  if [ -s "$cur" ]; then ( umask 077; cp -- "$cur" "$STATE_DIR/crontab.pre-restore-$STAMP" ); fi
+  cp -- "$cur" "$new"
+  local line
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    grep -qxF -- "$line" "$cur" || printf '%s\n' "$line" >>"$new"
+  done <"$f"
+  crontab "$new" && ok "crontab merged (previous one saved in $STATE_DIR if it existed)"
+  rm -f -- "$cur" "$new"
+}
+
+fstab_section() {
+  info "External drive mounts (/etc/fstab)"
+  if [ "$PROFILE" != desktop ]; then note "laptop profile: not touching /etc/fstab"; return 0; fi
+  local fstab=${MINTI3_FSTAB:-/etc/fstab} name mp dev uuid fst opts line
+  local new=()
+  for name in backup backup2; do
+    mp="$MEDIA/$name"
+    dev=$(findmnt -n -o SOURCE "$mp" 2>/dev/null || true)
+    if [ -z "$dev" ]; then warn "$mp is not mounted; plug the drive in, mount it, and re-run --setup-fstab."; continue; fi
+    uuid=''; fst=''
+    read -r uuid fst < <(lsblk -rno UUID,FSTYPE "$dev" 2>/dev/null | head -n1) || true
+    [ -n "$uuid" ] || uuid=$(blkid -s UUID -o value "$dev" 2>/dev/null || true)
+    [ -n "$fst" ] || fst=$(blkid -s TYPE -o value "$dev" 2>/dev/null || true)
+    if [ -z "$uuid" ] || [ -z "$fst" ]; then warn "could not read UUID/filesystem of $dev for $mp; skipped."; continue; fi
+    case $fst in ext4 | ext3 | xfs | btrfs) opts=defaults,nofail,noatime ;; *) warn "$mp is $fst; add it to fstab manually (only Linux filesystems are automated)."; continue ;; esac
+    if awk -v u="UUID=$uuid" -v m="$mp" '!/^[[:space:]]*#/ && ($1==u || $2==m) {f=1} END{exit !f}' "$fstab" 2>/dev/null; then
+      note "already in fstab: $mp (UUID=$uuid)"; continue
+    fi
+    line="UUID=$uuid $mp $fst $opts 0 2"
+    new+=("$line")
+    note "would add: $line"
+  done
+  [ "${#new[@]}" -gt 0 ] || { note "nothing to add"; return 0; }
+  if [ "$APPLY" != 1 ]; then note "preview only; re-run with --apply --setup-fstab to write them"; return 0; fi
+  ask "Append the line(s) above to $fstab (a backup is made first)? [y/N]" n || { note "fstab left alone"; return 0; }
+  as_root cp -a -- "$fstab" "$fstab.minti3-bak-$STAMP"
+  { printf '# added by minti3 restore-data.sh %s\n' "$STAMP"; printf '%s\n' "${new[@]}"; } | as_root tee -a "$fstab" >/dev/null
+  ok "fstab updated (backup: $fstab.minti3-bak-$STAMP). Test with: sudo findmnt --verify"
+}
+
+# ------------------------------------------------------------ main ----
+build_items
+resolve_source
+[ "$APPLY" != 1 ] || minti3_lock
+
+say "restore-data: $MODE_NAME"
+say "  into $HOME   profile: $PROFILE   $([ "$APPLY" = 1 ] && echo 'APPLY' || echo 'PREVIEW only – add --apply to restore')"
+if [ "$PROFILE" = laptop ]; then
+  note "laptop: skipping desktop-only data (Calibre-Library, Audiobooks, Trading, ~/.hermes, backup crons, fstab mounts)."
+  note "Syncthing will bring the shared ~/.config, ~/.bin-personal and ~/dotfiles once paired."
+fi
+if [ "$APPLY" = 1 ] && [ "$ASSUME_YES" != 1 ] && [ -t 0 ]; then
+  ask "Restore into $HOME now? Overwritten files are kept as *.pre-restore-$STAMP. [y/N]" n || die "Cancelled; nothing changed."
+fi
+
+build_bin_excludes
+info "Data (${#ITEMS[@]} item(s))"
+if [ "$SOURCE" = restic ]; then
+  prepare_restic
+  restore_from_restic
+else
+  restore_from_ultimate
+fi
+[ "$APPLY" = 1 ] || note "preview total: $TOTAL_FILES file(s) would change (restic preview lists snapshot entries instead)"
+[ "$KEPT_FOR_V2" -eq 0 ] || note "kept $KEPT_FOR_V2 minti3-managed script(s) in ~/.bin-personal as installed (use --overwrite-managed to replace)"
+
+fix_perms
+cron_section
+[ "$SETUP_FSTAB" = 0 ] || fstab_section
+
+say
+if [ "$APPLY" = 1 ]; then
+  ok "Restore complete. Overwritten files were kept as *.pre-restore-$STAMP (find them with: find ~ -name '*.pre-restore-$STAMP')"
+  note "Next: log out/in, run ./doctor.sh, and sign in to apps (rclone/syncthing may need a restart)."
+else
+  ok "Preview complete – nothing was changed."
+fi

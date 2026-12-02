@@ -18,6 +18,7 @@ new_env() {
   local name=$1 hw=$2
   export HOME="$SANDBOX/$name/home" STUB_STATE="$SANDBOX/$name/state"
   export MINTI3_SYSROOT="$SANDBOX/$name/sysroot" MINTI3_DMI_DIR="$SANDBOX/$name/dmi" MINTI3_POWER_DIR="$SANDBOX/$name/power"
+  export MINTI3_MEDIA_DIR="$SANDBOX/$name/media" MINTI3_FSTAB="$SANDBOX/$name/fstab"
   export MINTI3_OS_RELEASE="$SANDBOX/os-release" MINTI3_MIN_FREE_MB=1 NO_COLOR=1 TMPDIR="$SANDBOX/tmp"
   mkdir -p "$HOME" "$STUB_STATE" "$MINTI3_SYSROOT" "$MINTI3_DMI_DIR" "$MINTI3_POWER_DIR" "$TMPDIR"
   : >"$STUB_STATE/calls.log"
@@ -177,6 +178,223 @@ new_env guard desktop
 STUB_APT_REMOVE=1 "$REPO/install.sh" --yes --profile desktop >"$OUT" 2>&1; rc=$?
 check "install refuses when apt would remove a package" bash -c "[ $rc -ne 0 ] && grep -q 'would REMOVE: cinnamon' '$OUT'"
 check "nothing installed after the refusal" bash -c "! grep -qE '^apt-get install -y' '$STUB_STATE/calls.log'"
+
+
+# ======================================================================= restore-data.sh
+# mk_home_tree DIR – a fake backed-up home folder (what ULTIMATE-*/user/home/<user>/ holds)
+mk_home_tree() {
+  local h=$1 f
+  mkdir -p "$h"/{Documents,Videos,Desktop,Downloads,Appimages,Pictures,github-repos/r,dotfiles,.bin-personal,.ssh,.gnupg/private-keys-v1.d,.mozilla/firefox/p,.local/share/applications}
+  mkdir -p "$h"/.config/{i3,polybar/scripts,rclone,calibre,Meltytech,warp-terminal,qBittorrent,dunst} "$h"/{Calibre-Library,Audiobooks,Trading}
+  mkdir -p "$h"/.hermes/{memories,topic-memory}
+  echo "BACKUP doc a" >"$h/Documents/a.txt"; echo "BACKUP doc b" >"$h/Documents/b.txt"
+  echo v >"$h/Videos/v.mp4"; echo d >"$h/Desktop/d.txt"; echo dl >"$h/Downloads/dl.txt"; echo ai >"$h/Appimages/x.AppImage"
+  echo r >"$h/github-repos/r/readme"; echo dot >"$h/dotfiles/.bashrc-personal"
+  echo "OLD vol" >"$h/.bin-personal/vol-control"; echo "HDMI" >"$h/.bin-personal/switchtohdmi.sh"; echo "mine" >"$h/.bin-personal/custom.sh"
+  echo "PRIVATE" >"$h/.ssh/id_ed25519"; echo "PUBLIC" >"$h/.ssh/id_ed25519.pub"; echo "Host x" >"$h/.ssh/config"; echo k >"$h/.ssh/known_hosts"
+  echo kbx >"$h/.gnupg/pubring.kbx"; echo key >"$h/.gnupg/private-keys-v1.d/k.key"
+  chmod 755 "$h/.ssh" "$h/.gnupg"; chmod 644 "$h/.ssh/id_ed25519" "$h/.gnupg/pubring.kbx"; chmod 600 "$h/.ssh/id_ed25519.pub"
+  echo moz >"$h/.mozilla/firefox/p/prefs.js"; echo "WebApp" >"$h/.local/share/applications/WebApp-x.desktop"; echo "OLD revpdf" >"$h/.local/share/applications/revpdf.desktop"
+  echo "BACKUP I3" >"$h/.config/i3/config"; echo "BACKUP gmail" >"$h/.config/polybar/scripts/gmail-unread.py"; echo "OLD apt" >"$h/.config/polybar/scripts/apt-updates.sh"
+  echo "TOKEN-NOT-PRINTED" >"$h/.config/rclone/rclone.conf"; echo c >"$h/.config/calibre/global.py"; echo m >"$h/.config/Meltytech/s.conf"
+  echo "OLD prefs" >"$h/.config/warp-terminal/user_preferences.json"; echo q >"$h/.config/qBittorrent/q.conf"; echo "BACKUP dunst" >"$h/.config/dunst/dunstrc"
+  echo book >"$h/Calibre-Library/book.epub"; echo aud >"$h/Audiobooks/a.m4b"; echo t >"$h/Trading/t.csv"
+  echo mem >"$h/.hermes/memories/m.md"; echo top >"$h/.hermes/topic-memory/t.md"
+  for f in state.db state.db-shm state.db-wal config.yaml SOUL.md auth.json; do echo "$f" >"$h/.hermes/$f"; done
+  echo "junk-not-in-backup-list" >"$h/.hermes/sessions.log"
+}
+# mk_ultimate MEDIA USERNAME – backup2 with an old and a new ULTIMATE-* mirror (+ cron)
+mk_ultimate() {
+  local media=$1 u=$2
+  mkdir -p "$media/backup2/ULTIMATE-2026-11-20/user/home/$u/Documents" "$media/backup2/ULTIMATE-2026-11-27/user/cron"
+  echo "OLD MIRROR" >"$media/backup2/ULTIMATE-2026-11-20/user/home/$u/Documents/a.txt"
+  mk_home_tree "$media/backup2/ULTIMATE-2026-11-27/user/home/$u"
+  printf 'MAILTO=""\n15 3 * * * /home/%s/.bin-personal/resticlocaldaily.sh\n0 4 * * 5 /home/%s/.bin-personal/ultimatebackup.sh\n' "$u" "$u" >"$media/backup2/ULTIMATE-2026-11-27/user/cron/$u.cron"
+}
+# mk_live_home – what a fresh minti3 v2 install already put in $HOME
+mk_live_home() {
+  mkdir -p "$HOME"/{Documents,.bin-personal,.config/i3,.config/polybar/scripts,.config/warp-terminal,.local/share/applications}
+  echo "LOCAL a" >"$HOME/Documents/a.txt"; echo "KEEP ME" >"$HOME/Documents/only-here.txt"
+  echo "V2 vol" >"$HOME/.bin-personal/vol-control"; echo "V2 I3 CONFIG" >"$HOME/.config/i3/config"
+  echo "V2 apt" >"$HOME/.config/polybar/scripts/apt-updates.sh"; echo "NEW prefs" >"$HOME/.config/warp-terminal/user_preferences.json"
+  echo "V2 revpdf" >"$HOME/.local/share/applications/revpdf.desktop"
+}
+perm() { stat -c %a "$1"; }
+unset RESTIC_PASSWORD_FILE RESTIC_PASSWORD RESTIC_REPOSITORY   # tests pass these explicitly
+have_restic=0; command -v restic >/dev/null 2>&1 && have_restic=1
+
+echo "== restore-data.sh --source ultimate (desktop)"
+new_env rd-desk desktop; U=$(id -un)
+mk_ultimate "$MINTI3_MEDIA_DIR" "$U"; mk_live_home
+"$REPO/restore-data.sh" --source ultimate --profile desktop >"$OUT" 2>&1; rc=$?
+check "preview exits 0" [ "$rc" -eq 0 ]
+check "preview picks the NEWEST ULTIMATE mirror" has "$OUT" "ULTIMATE-2026-11-27"
+check "preview says it is a preview" has "$OUT" "Preview complete"
+check "preview wrote nothing (Documents/b.txt absent)" [ ! -e "$HOME/Documents/b.txt" ]
+check "preview wrote nothing (switchtohdmi.sh absent)" [ ! -e "$HOME/.bin-personal/switchtohdmi.sh" ]
+check "preview left local file alone" grep -qx "LOCAL a" "$HOME/Documents/a.txt"
+check "preview made no backups/stage" bash -c "[ -z \"\$(find '$HOME' -name '*.pre-restore-*')\" ]"
+check "preview never printed secret file content" bash -c "! grep -q 'TOKEN-NOT-PRINTED' '$OUT'"
+"$REPO/restore-data.sh" --profile desktop --apply --yes >"$OUT" 2>&1; rc=$?     # auto source, --from omitted
+check "apply (auto source, desktop) exits 0" [ "$rc" -eq 0 ]
+check "auto found the ULTIMATE mirror (no restic repo)" has "$OUT" "ULTIMATE mirror"
+check "overwritten file replaced from backup" grep -qx "BACKUP doc a" "$HOME/Documents/a.txt"
+bkf=$(find "$HOME/Documents" -name 'a.txt.pre-restore-*' | head -n1)
+check "overwritten file kept as .pre-restore-*" bash -c "[ -n '$bkf' ] && grep -qx 'LOCAL a' '$bkf'"
+check "file only on this machine kept (no --delete)" grep -qx "KEEP ME" "$HOME/Documents/only-here.txt"
+check "other folders restored (Videos Desktop Downloads Appimages github-repos dotfiles)" bash -c "cd '$HOME' && [ -f Videos/v.mp4 ] && [ -f Desktop/d.txt ] && [ -f Downloads/dl.txt ] && [ -f Appimages/x.AppImage ] && [ -f github-repos/r/readme ] && [ -f dotfiles/.bashrc-personal ] && [ -f .mozilla/firefox/p/prefs.js ]"
+check "switchtohdmi.sh IS restored" grep -qx HDMI "$HOME/.bin-personal/switchtohdmi.sh"
+check "custom script restored" [ -f "$HOME/.bin-personal/custom.sh" ]
+check "v2-managed vol-control NOT clobbered" grep -qx "V2 vol" "$HOME/.bin-personal/vol-control"
+check "v2 i3 config NOT clobbered" grep -qx "V2 I3 CONFIG" "$HOME/.config/i3/config"
+check "dunst/polybar/rofi/alacritty dirs not blasted in" [ ! -e "$HOME/.config/dunst/dunstrc" ]
+check "safe app config restored (rclone, qBittorrent)" bash -c "[ -f '$HOME/.config/rclone/rclone.conf' ] && [ -f '$HOME/.config/qBittorrent/q.conf' ]"
+check "polybar gmail module restored (fill-in)" grep -qx "BACKUP gmail" "$HOME/.config/polybar/scripts/gmail-unread.py"
+check "existing v2 polybar script kept" grep -qx "V2 apt" "$HOME/.config/polybar/scripts/apt-updates.sh"
+check "existing warp prefs kept" grep -qx "NEW prefs" "$HOME/.config/warp-terminal/user_preferences.json"
+check "WebApp launcher restored, v2 revpdf.desktop kept" bash -c "[ -f '$HOME/.local/share/applications/WebApp-x.desktop' ] && grep -qx 'V2 revpdf' '$HOME/.local/share/applications/revpdf.desktop'"
+check "desktop-only data restored (Calibre-Library Audiobooks Trading)" bash -c "cd '$HOME' && [ -f Calibre-Library/book.epub ] && [ -f Audiobooks/a.m4b ] && [ -f Trading/t.csv ]"
+check "desktop config restored (calibre, Meltytech)" bash -c "[ -f '$HOME/.config/calibre/global.py' ] && [ -f '$HOME/.config/Meltytech/s.conf' ]"
+check "hermes: only the listed items restored" bash -c "cd '$HOME/.hermes' && [ -f memories/m.md ] && [ -f topic-memory/t.md ] && [ -f state.db ] && [ -f state.db-wal ] && [ -f config.yaml ] && [ -f SOUL.md ] && [ -f auth.json ] && [ ! -e sessions.log ]"
+check ".ssh dir 700" [ "$(perm "$HOME/.ssh")" = 700 ]
+check ".ssh private key 600" [ "$(perm "$HOME/.ssh/id_ed25519")" = 600 ]
+check ".ssh public key 644" [ "$(perm "$HOME/.ssh/id_ed25519.pub")" = 644 ]
+check ".ssh config 600" [ "$(perm "$HOME/.ssh/config")" = 600 ]
+check ".gnupg dir 700 + subdir 700 + files 600" bash -c "[ \"\$(stat -c %a '$HOME/.gnupg')\" = 700 ] && [ \"\$(stat -c %a '$HOME/.gnupg/private-keys-v1.d')\" = 700 ] && [ \"\$(stat -c %a '$HOME/.gnupg/pubring.kbx')\" = 600 ]"
+check "second apply is safe (no new backups for identical files)" bash -c "n1=\$(find '$HOME' -name '*.pre-restore-*' | wc -l); sleep 1; '$REPO/restore-data.sh' --profile desktop --apply --yes >/dev/null 2>&1; [ \"\$(find '$HOME' -name '*.pre-restore-*' | wc -l)\" = \"\$n1\" ]"
+check "no stray temp/stage dirs left" bash -c "[ -z \"\$(find '$HOME/.local/share/minti3' -name 'restore-stage.*' 2>/dev/null)\" ]"
+
+echo "== restore-data.sh --overwrite-managed / --only / --also"
+new_env rd-ow desktop; U=$(id -un); mk_ultimate "$MINTI3_MEDIA_DIR" "$U"; mk_live_home
+"$REPO/restore-data.sh" --source ultimate --profile desktop --apply --yes --overwrite-managed --only ".bin-personal .config/i3" >"$OUT" 2>&1
+check "--overwrite-managed replaces vol-control (old kept as backup)" bash -c "grep -qx 'OLD vol' '$HOME/.bin-personal/vol-control' && ls '$HOME'/.bin-personal/vol-control.pre-restore-* >/dev/null"
+check "--only limited the run (no Documents restore)" [ ! -e "$HOME/Documents/b.txt" ]
+new_env rd-only desktop; U=$(id -un); mk_ultimate "$MINTI3_MEDIA_DIR" "$U"; mk_live_home
+"$REPO/restore-data.sh" --source ultimate --profile desktop --apply --yes --only "Documents" --also "Trading" >"$OUT" 2>&1
+check "--only + --also restore exactly those" bash -c "[ -f '$HOME/Documents/b.txt' ] && [ -f '$HOME/Trading/t.csv' ] && [ ! -e '$HOME/Videos/v.mp4' ] && [ ! -e '$HOME/.ssh' ]"
+check "path traversal rejected" bash -c "! '$REPO/restore-data.sh' --source ultimate --from '$MINTI3_MEDIA_DIR/backup2' --only '../etc' >/dev/null 2>&1"
+
+echo "== restore-data.sh --source ultimate (laptop)"
+new_env rd-lap laptop; U=$(id -un); mk_ultimate "$MINTI3_MEDIA_DIR" "$U"; mk_live_home
+"$REPO/restore-data.sh" --source ultimate --profile laptop --apply --yes --restore-cron --setup-fstab >"$OUT" 2>&1; rc=$?
+check "laptop apply exits 0" [ "$rc" -eq 0 ]
+check "laptop mentions Syncthing" has "$OUT" "Syncthing"
+check "laptop restored shared data" bash -c "cd '$HOME' && [ -f Documents/b.txt ] && [ -f Videos/v.mp4 ] && [ -f .ssh/id_ed25519 ] && [ -f .config/rclone/rclone.conf ] && [ -f .bin-personal/switchtohdmi.sh ]"
+check "laptop skips Calibre-Library/Audiobooks/Trading" bash -c "cd '$HOME' && [ ! -e Calibre-Library ] && [ ! -e Audiobooks ] && [ ! -e Trading ]"
+check "laptop skips ~/.hermes and desktop app configs" bash -c "cd '$HOME' && [ ! -e .hermes ] && [ ! -e .config/calibre ] && [ ! -e .config/Meltytech ]"
+check "laptop does not touch the crontab" bash -c "! grep -q '^crontab' '$STUB_STATE/calls.log'"
+check "laptop does not touch fstab" [ ! -e "$MINTI3_FSTAB" ]
+check "laptop ssh perms fixed too" [ "$(perm "$HOME/.ssh/id_ed25519")" = 600 ]
+
+echo "== restore-data.sh --from variants + plain home backup (v2.0 compatible)"
+new_env rd-from desktop; U=$(id -un); mk_ultimate "$MINTI3_MEDIA_DIR" "$U"; mk_live_home
+"$REPO/restore-data.sh" --from "$MINTI3_MEDIA_DIR/backup2/ULTIMATE-2026-11-20" --profile desktop --apply --yes --only Documents >"$OUT" 2>&1
+check "--from <ULTIMATE-date> uses that older mirror" grep -qx "OLD MIRROR" "$HOME/Documents/a.txt"
+new_env rd-plain desktop; mk_live_home; mk_home_tree "$SANDBOX/plain-home-backup"
+"$REPO/restore-data.sh" --from "$SANDBOX/plain-home-backup" --profile desktop --apply --yes --only "Documents .ssh" >"$OUT" 2>&1; rc=$?
+check "plain home-dir --from still works" bash -c "[ $rc -eq 0 ] && grep -qx 'BACKUP doc a' '$HOME/Documents/a.txt' && has_plain=1"
+check "plain backup reported as plain" has "$OUT" "plain home backup"
+new_env rd-single desktop; mk_live_home; mkdir -p "$MINTI3_MEDIA_DIR/backup2/ULTIMATE-2026-11-27/user/home"; mk_home_tree "$MINTI3_MEDIA_DIR/backup2/ULTIMATE-2026-11-27/user/home/brett"
+"$REPO/restore-data.sh" --source ultimate --profile desktop --apply --yes --only Documents >"$OUT" 2>&1
+check "single differently-named home dir under user/home/ is used" grep -qx "BACKUP doc b" "$HOME/Documents/b.txt"
+new_env rd-live desktop
+check "refuses the live home folder as source" bash -c "! '$REPO/restore-data.sh' --from '$HOME' >/dev/null 2>&1"
+check "no backup found => clear error" bash -c "'$REPO/restore-data.sh' >'$OUT' 2>&1; grep -q 'No backup found' '$OUT'"
+
+echo "== restore-data.sh crontab (desktop, ULTIMATE only)"
+new_env rd-cron desktop; U=$(id -un); mk_ultimate "$MINTI3_MEDIA_DIR" "$U"; mk_live_home
+printf '0 1 * * * /existing/job\n' >"$STUB_STATE/crontab"
+"$REPO/restore-data.sh" --source ultimate --profile desktop --only Documents >"$OUT" 2>&1
+check "preview mentions the crontab, does not install" bash -c "grep -q 'crontab in backup' '$OUT' && ! grep -q '^crontab -$' '$STUB_STATE/calls.log' && [ \"\$(cat '$STUB_STATE/crontab')\" = '0 1 * * * /existing/job' ]"
+"$REPO/restore-data.sh" --source ultimate --profile desktop --apply --yes --only Documents >"$OUT" 2>&1
+check "apply WITHOUT --restore-cron never installs a crontab" bash -c "[ \"\$(cat '$STUB_STATE/crontab')\" = '0 1 * * * /existing/job' ]"
+"$REPO/restore-data.sh" --source ultimate --profile desktop --apply --yes --restore-cron --only Documents >"$OUT" 2>&1
+check "--restore-cron merges: existing job kept" grep -qxF '0 1 * * * /existing/job' "$STUB_STATE/crontab"
+check "--restore-cron merges: backup jobs added" bash -c "grep -q 'resticlocaldaily.sh' '$STUB_STATE/crontab' && grep -q 'ultimatebackup.sh' '$STUB_STATE/crontab'"
+check "previous crontab saved" bash -c "ls '$HOME/.local/share/minti3/'crontab.pre-restore-* >/dev/null"
+"$REPO/restore-data.sh" --source ultimate --profile desktop --apply --yes --restore-cron --only Documents >"$OUT" 2>&1
+check "re-merge adds no duplicates" [ "$(grep -c resticlocaldaily.sh "$STUB_STATE/crontab")" -eq 1 ]
+
+echo "== restore-data.sh --setup-fstab (desktop)"
+new_env rd-fstab desktop
+mkdir -p "$MINTI3_MEDIA_DIR/backup" "$MINTI3_MEDIA_DIR/backup2"; mk_live_home
+printf 'UUID=root-uuid / ext4 defaults 0 1\n' >"$MINTI3_FSTAB"
+export STUB_MOUNTED="$MINTI3_MEDIA_DIR/backup $MINTI3_MEDIA_DIR/backup2"
+mk_ultimate "$MINTI3_MEDIA_DIR" "$(id -un)"
+"$REPO/restore-data.sh" --source ultimate --profile desktop --only Documents --setup-fstab >"$OUT" 2>&1
+check "fstab preview lists both mounts" bash -c "grep -c 'would add: UUID=' '$OUT' | grep -qx 2"
+check "fstab preview wrote nothing" [ "$(wc -l <"$MINTI3_FSTAB")" -eq 1 ]
+"$REPO/restore-data.sh" --source ultimate --profile desktop --only Documents --apply --yes --setup-fstab >"$OUT" 2>&1
+check "fstab got backup + backup2 with nofail,noatime" bash -c "grep -q ' $MINTI3_MEDIA_DIR/backup ext4 defaults,nofail,noatime 0 2' '$MINTI3_FSTAB' && grep -q ' $MINTI3_MEDIA_DIR/backup2 ext4 defaults,nofail,noatime 0 2' '$MINTI3_FSTAB'"
+check "fstab backup file made, root line kept" bash -c "ls '$MINTI3_FSTAB'.minti3-bak-* >/dev/null && grep -q root-uuid '$MINTI3_FSTAB'"
+n=$(wc -l <"$MINTI3_FSTAB")
+"$REPO/restore-data.sh" --source ultimate --profile desktop --only Documents --apply --yes --setup-fstab >"$OUT" 2>&1
+check "second --setup-fstab adds no duplicates" [ "$(wc -l <"$MINTI3_FSTAB")" -eq "$n" ]
+STUB_FSTYPE=ntfs "$REPO/restore-data.sh" --source ultimate --profile desktop --only Documents --setup-fstab >"$OUT" 2>&1
+check "non-Linux filesystem is not automated (warning)" bash -c "grep -q 'add it to fstab manually' '$OUT' || grep -q 'already in fstab' '$OUT'"
+unset STUB_MOUNTED
+new_env rd-fstab2 desktop; mkdir -p "$MINTI3_MEDIA_DIR/backup2"; echo x >"$MINTI3_FSTAB"; mk_ultimate "$MINTI3_MEDIA_DIR" "$(id -un)"
+"$REPO/restore-data.sh" --source ultimate --profile desktop --only Documents --setup-fstab >"$OUT" 2>&1
+check "unmounted drive => warning, no fstab line" bash -c "grep -q 'is not mounted' '$OUT'"
+
+echo "== restore-data.sh --source restic (real local restic repo)"
+if [ "$have_restic" = 1 ]; then
+  new_env rd-restic desktop; U=$(id -un)
+  SRCH="$SANDBOX/restic-src/home/$U"; mk_home_tree "$SRCH"
+  REPO_DIR="$MINTI3_MEDIA_DIR/backup/restic-repo"; mkdir -p "$MINTI3_MEDIA_DIR/backup"
+  PWSRC="$SANDBOX/rpw"; printf 'sandbox-pw-123\n' >"$PWSRC"; chmod 600 "$PWSRC"
+  restic init -q -r "$REPO_DIR" --password-file "$PWSRC" >/dev/null 2>&1
+  ( cd / && restic backup -q -r "$REPO_DIR" --password-file "$PWSRC" "$SRCH/Documents" "$SRCH/Videos" "$SRCH/.ssh" "$SRCH/.gnupg" "$SRCH/.bin-personal" "$SRCH/.config" "$SRCH/Calibre-Library" "$SRCH/Trading" "$SRCH/.hermes" "$SRCH"/.local/share/applications/WebApp-* >/dev/null 2>&1 )
+  check "test restic repo created" [ -d "$REPO_DIR/snapshots" ]
+  mk_live_home
+  # --- preview with the password supplied by RESTIC_PASSWORD_FILE
+  RESTIC_PASSWORD_FILE=$PWSRC "$REPO/restore-data.sh" --profile desktop >"$OUT" 2>&1; rc=$?
+  check "restic preview (auto source) exits 0" [ "$rc" -eq 0 ]
+  check "auto prefers the restic repo over ULTIMATE" has "$OUT" "restic repo"
+  check "restic preview opened repo + snapshot" has "$OUT" "restic repo opened"
+  check "restic preview found the snapshot home" has "$OUT" "snapshot home folder: $SRCH"
+  check "restic preview wrote nothing" bash -c "[ ! -e '$HOME/Documents/b.txt' ] && [ ! -e '$HOME/.ssh' ] && [ -z \"\$(find '$HOME' -name '*.pre-restore-*')\" ]"
+  check "restic preview created no stage" bash -c "[ -z \"\$(find '$HOME' -name 'restore-stage.*' 2>/dev/null)\" ]"
+  # --- wrong password
+  printf 'wrong-pw\n' | "$REPO/restore-data.sh" --profile desktop --apply --yes >"$OUT" 2>&1; rc=$?
+  check "wrong password fails cleanly" bash -c "[ $rc -ne 0 ] && grep -qi 'Cannot open the restic repository' '$OUT'"
+  check "wrong password is not echoed or saved" bash -c "! grep -q 'wrong-pw' '$OUT' && [ ! -e '$HOME/.restic-password' ]"
+  # --- apply, password typed (hidden prompt from stdin), saved with --save-password
+  printf 'sandbox-pw-123\n' | "$REPO/restore-data.sh" --profile desktop --apply --yes --save-password >"$OUT" 2>&1; rc=$?
+  check "restic apply (typed password) exits 0" [ "$rc" -eq 0 ]
+  check "password never printed" bash -c "! grep -q 'sandbox-pw-123' '$OUT'"
+  check "restic-password file saved, mode 600" bash -c "[ \"\$(stat -c %a '$HOME/.restic-password')\" = 600 ] && [ \"\$(cat '$HOME/.restic-password')\" = sandbox-pw-123 ]"
+  check "no leftover password temp file" bash -c "[ -z \"\$(find '${TMPDIR:-/tmp}' -maxdepth 1 -name 'minti3-restic-pw.*' 2>/dev/null)\" ]"
+  check "restic restore merged data (Documents, Videos, Trading, Calibre)" bash -c "cd '$HOME' && grep -qx 'BACKUP doc a' Documents/a.txt && [ -f Videos/v.mp4 ] && [ -f Trading/t.csv ] && [ -f Calibre-Library/book.epub ]"
+  check "restic: overwritten file kept as .pre-restore-*" bash -c "ls '$HOME'/Documents/a.txt.pre-restore-* >/dev/null && grep -qx 'LOCAL a' \"\$(ls '$HOME'/Documents/a.txt.pre-restore-* | head -n1)\""
+  check "restic: local-only file kept (no --delete)" grep -qx "KEEP ME" "$HOME/Documents/only-here.txt"
+  check "restic: v2-managed files NOT clobbered" bash -c "grep -qx 'V2 vol' '$HOME/.bin-personal/vol-control' && grep -qx 'V2 I3 CONFIG' '$HOME/.config/i3/config' && grep -qx 'NEW prefs' '$HOME/.config/warp-terminal/user_preferences.json'"
+  check "restic: switchtohdmi.sh restored" grep -qx HDMI "$HOME/.bin-personal/switchtohdmi.sh"
+  check "restic: safe config restored, dunst not" bash -c "[ -f '$HOME/.config/rclone/rclone.conf' ] && [ ! -e '$HOME/.config/dunst/dunstrc' ]"
+  check "restic: .hermes only listed items" bash -c "cd '$HOME/.hermes' && [ -f memories/m.md ] && [ -f state.db ] && [ ! -e sessions.log ]"
+  check "restic: WebApp launcher restored" [ -f "$HOME/.local/share/applications/WebApp-x.desktop" ]
+  check "restic: ssh/gnupg perms fixed" bash -c "[ \"\$(stat -c %a '$HOME/.ssh')\" = 700 ] && [ \"\$(stat -c %a '$HOME/.ssh/id_ed25519')\" = 600 ] && [ \"\$(stat -c %a '$HOME/.ssh/id_ed25519.pub')\" = 644 ] && [ \"\$(stat -c %a '$HOME/.gnupg/pubring.kbx')\" = 600 ]"
+  check "restic: staging dir cleaned up" bash -c "[ -z \"\$(find '$HOME/.local/share/minti3' -name 'restore-stage.*' 2>/dev/null)\" ]"
+  check "restic: repo not modified by restore (no locks left)" bash -c "[ -z \"\$(ls -A '$REPO_DIR/locks' 2>/dev/null)\" ]"
+  # --- existing ~/.restic-password is used without prompting; explicit snapshot id
+  sid=$(restic snapshots -r "$REPO_DIR" --password-file "$PWSRC" --json 2>/dev/null | grep -oE '"short_id":"[0-9a-f]+"' | head -n1 | cut -d'"' -f4)
+  new_env rd-restic2 desktop; mk_live_home; printf 'sandbox-pw-123\n' >"$HOME/.restic-password"; chmod 600 "$HOME/.restic-password"
+  "$REPO/restore-data.sh" --source restic --from "$REPO_DIR" --snapshot "$sid" --profile laptop --apply --yes --only Documents </dev/null >"$OUT" 2>&1; rc=$?
+  check "existing ~/.restic-password used, no prompt (stdin closed), explicit --snapshot id" bash -c "[ $rc -eq 0 ] && grep -qx 'BACKUP doc b' '$HOME/Documents/b.txt' && ! grep -qi 'Restic repository password' '$OUT'"
+  check "sid captured" [ -n "$sid" ]
+  check "--snapshot bogus id fails" bash -c "! '$REPO/restore-data.sh' --source restic --from '$REPO_DIR' --snapshot deadbeef0 --profile laptop --only Documents </dev/null >/dev/null 2>&1"
+  # --- explicit --from repo path
+  new_env rd-restic3 laptop; mk_live_home
+  RESTIC_PASSWORD_FILE=$PWSRC "$REPO/restore-data.sh" --from "$REPO_DIR" --profile laptop --apply --yes --only Documents >"$OUT" 2>&1
+  check "--from <repo> auto-detects restic" bash -c "grep -q 'restic repo' '$OUT' && grep -qx 'BACKUP doc b' '$HOME/Documents/b.txt'"
+  check "laptop restic run skips desktop-only data" [ ! -e "$HOME/Trading" ]
+else
+  echo "skip  restic tests (restic not installed)"
+fi
+
+echo "== restore-data.sh never uses --delete / never logs password"
+check "no rsync --delete in restore-data.sh" bash -c "! grep -nE 'rsync.*--delete|--delete' '$REPO/restore-data.sh' | grep -v '^[0-9]*:#'"
+check "password only read hidden (read -rsp), never echoed" bash -c "grep -q 'read -rsp' '$REPO/restore-data.sh' && ! grep -nE 'echo .*\\\$pw|printf .*\\\$pw.*>&2' '$REPO/restore-data.sh'"
 
 echo "== safety"
 check "install refuses root" bash -c "grep -q 'preflight_not_root' '$REPO/install.sh'"

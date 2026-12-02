@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased – restore-data.sh upgrade (branch v2-rebuild)
+
+### Changed
+- `restore-data.sh` now restores from the real backup drives:
+  - restic repo (`/media/$USER/backup/restic-repo`) as the primary source, the newest `ULTIMATE-*` mirror as the fallback, or any home folder with `--from`.
+  - `--source auto|restic|ultimate`, `--snapshot latest|<id>`, `--snapshot-home`, `--profile desktop|laptop`.
+  - The restic password comes from `$RESTIC_PASSWORD_FILE`, `~/.restic-password` or a hidden prompt, and can be saved afterwards (mode 600). It is never printed or logged.
+  - restic restores into a temporary stage, which is merged with a safe rsync (no `--delete`, overwritten files kept as `*.pre-restore-<timestamp>`) and removed on exit.
+  - Preview by default; v2-managed configs and `~/.bin-personal` scripts are never clobbered (`--overwrite-managed` to override).
+  - Profile-aware folder sets: the laptop skips Calibre-Library, Audiobooks, Trading, `~/.hermes`, crons and fstab.
+  - Safe selective `~/.config` restore of app data only.
+  - Automatic `.ssh` and `.gnupg` permission fix.
+  - `--restore-cron` (merges the ULTIMATE crontab) and `--setup-fstab` (UUID, `nofail,noatime` entries for `backup` and `backup2`).
+- README: new restore section and a Bitwarden → `~/.restic-password` step in the post-install checklist.
+
+### Tests
+- Sandbox suite grew from 112 to 208 checks: ULTIMATE and real local restic repos, desktop and laptop, password handling, cleanup, crontab and fstab.
+- New stubs: `crontab`, `findmnt`, `lsblk`, `blkid`.
+
 ## 2.0.0 – 2026-12-02 (branch v2-rebuild)
 
 Complete rebuild for reliable bare-metal installs on the desktop and the laptop.

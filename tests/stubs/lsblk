@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# test stub: UUID derived from the device name
+dev=${*: -1}
+echo "$(basename "$dev" | tr -c 'a-z0-9\n' '-')-uuid ${STUB_FSTYPE:-ext4}"

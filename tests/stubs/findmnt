@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# test stub: report a device only when STUB_MOUNTED is set (space separated mountpoints)
+echo "findmnt $*" >>"${STUB_STATE:?}/calls.log"
+mp=${*: -1}
+for m in ${STUB_MOUNTED:-}; do [ "$m" = "$mp" ] && { echo "/dev/stub-${mp##*/}"; exit 0; }; done
+exit 1

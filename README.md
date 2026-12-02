@@ -149,23 +149,63 @@ It only does this while a file still holds exactly what minti3 wrote, so your la
 kept (`--force` overrides this). Packages, group memberships and apt repos are only *listed*,
 never removed automatically.
 
-## restore-data.sh (optional)
+## restore-data.sh (optional, after a fresh install)
 
-`restore-data.sh` copies your personal folders back from a backup of your home folder. It never
-runs on its own. It is preview-only unless you pass `--apply`, never uses `--delete`, and keeps
-any file it overwrites as `*.pre-restore-<date>`.
+`restore-data.sh` brings your personal data back from your two external drives. It is a **preview by
+default**; only `--apply` writes. It never uses `rsync --delete`, and every file it overwrites is first
+saved next to it as `*.pre-restore-<timestamp>`.
+
+| Source | Where | Notes |
+|---|---|---|
+| **restic (primary)** | `/media/$USER/backup/restic-repo` | nightly 03:15 backup; needs the repo password |
+| **ULTIMATE (fallback)** | newest `/media/$USER/backup2/ULTIMATE-YYYY-MM-DD` | weekly rsync mirror; also holds your crontab |
+| plain folder | `--from <home-folder>` | any copy of a home directory |
+
+`--source auto` (the default) uses the restic repo when it exists and falls back to the newest ULTIMATE mirror.
 
 ```bash
-./restore-data.sh --from /media/$USER/backup/home              # preview
-./restore-data.sh --from /media/$USER/backup/home --apply
-./restore-data.sh --from ... --also "github-repos .ssh" --apply
+./restore-data.sh                                   # preview from the best source
+./restore-data.sh --apply                           # restore (asks once before writing)
+./restore-data.sh --source ultimate --apply         # force the weekly mirror
+./restore-data.sh --snapshot 1a2b3c4d --apply       # a specific restic snapshot (default: latest)
+./restore-data.sh --only "Documents .ssh" --apply   # just these items
+./restore-data.sh --also "Trading" --apply          # add an item to the profile's set
+./restore-data.sh --restore-cron --apply            # also merge your old crontab (desktop)
+./restore-data.sh --setup-fstab --apply             # add nofail,noatime mounts for backup/backup2 (desktop)
 ```
+
+**restic password.** It is not stored in the ULTIMATE mirror. Open Bitwarden, copy the restic repository
+password and paste it at the hidden prompt (or put it in `~/.restic-password`, `chmod 600`, or point
+`RESTIC_PASSWORD_FILE` at a file). After a successful `--apply` the script offers to save it to
+`~/.restic-password` so the nightly backup works straight away (`--save-password` does it without asking).
+The password is never echoed, logged or passed on a command line. The repository is opened read-only
+(`--no-lock`), so the backup drive is never written to.
+
+**What is restored** (profile auto-detected, override with `--profile desktop|laptop`):
+
+* both profiles: Documents, Pictures, Videos, Desktop, Downloads, Appimages, github-repos, dotfiles,
+  `~/.bin-personal` (your custom scripts incl. `switchtohdmi.sh`), `.ssh`, `.gnupg`, `.mozilla`, WebApp launchers
+* desktop only: Calibre-Library, Audiobooks, Trading, `~/.hermes` (memories, topic-memory, state.db*, config.yaml, SOUL.md, auth.json),
+  desktop app data in `~/.config`, optional backup crons and fstab mounts
+* laptop: skips the desktop-only data; Syncthing then brings the shared `~/.config`, `~/.bin-personal` and `~/dotfiles`
+* `~/.config`: only app data (rclone, calibre, Meltytech/Shotcut, warp-terminal, polybar/scripts incl. the Gmail module and its venv, qBittorrent, …).
+  The v2-managed `i3`, `polybar`, `rofi`, `dunst` and `alacritty` configs and v2-managed `~/.bin-personal` scripts are **not** overwritten
+  (unless you pass `--overwrite-managed`); files that already exist and are v2-owned are kept.
+* afterwards: `~/.ssh` is set to 700 (private keys and config 600, `*.pub` 644) and `~/.gnupg` to 700 (files 600).
+
+Crontab (`--restore-cron`) and fstab (`--setup-fstab`) are never changed without the flag or a confirmation.
+The crontab is merged (no duplicate lines, the old one is saved first); fstab entries use UUIDs, `nofail,noatime`,
+skip anything already present and keep a dated backup of `/etc/fstab`.
 
 ## After install (checklist)
 
 1. **Log out and back in** to the i3 session. On the laptop this also activates the `video` group, so brightness works.
 2. **Syncthing:** open http://127.0.0.1:8384 and pair with the other machine. The `~/.config`, `~/.bin-personal` and `~/dotfiles` folders then fill in, including the Gmail polybar module and `switchtohdmi.sh`.
-3. **Dotfiles:** run your `~/dotfiles` symlink script, and restore data with `restore-data.sh` if needed.
+3. **Restore your data:** plug in the backup drives, then
+   * Bitwarden: copy the restic repository password;
+   * `./restore-data.sh` (preview), then `./restore-data.sh --apply` and paste the password at the hidden prompt
+     (let it save `~/.restic-password`); the nightly restic backup then works immediately;
+   * run your `~/dotfiles` symlink script if needed.
 4. **Sign in** to the apps:
    * Tailscale: `sudo tailscale up`
    * Proton VPN

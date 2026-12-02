@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# test stub: crontab -l / crontab FILE|- ; state in $STUB_STATE/crontab
+S=${STUB_STATE:?}
+echo "crontab $*" >>"$S/calls.log"
+case ${1:-} in
+  -l) [ -s "$S/crontab" ] && { cat "$S/crontab"; exit 0; }; echo "no crontab for $(id -un)" >&2; exit 1 ;;
+  -) cat >"$S/crontab" ;;
+  *) cp -- "$1" "$S/crontab" ;;
+esac
