@@ -23,7 +23,10 @@
 5. **Never remove.**
    - The installer refuses any apt transaction that would remove a package.
    - uninstall lists packages but never removes them.
-6. **Display manager:** Mint's default is left alone.
+6. **Display manager:** Mint's LightDM is kept. minti3 writes
+   `/etc/lightdm/lightdm-gtk-greeter.conf.d/99_minti3.conf` so it loads after
+   `99_linuxmint.conf`. A stale `99-minti3.conf` is removed (`-` sorts before `_`).
+   Existing SDDM drop-ins (`10-scale.conf`, `10-hidpi.conf`) are never touched.
 7. **Syncthing is part of the design.**
    - `~/.config` (allow-list), `~/.bin-personal` and `~/dotfiles` sync between machines.
    - The pack is the bootstrap for the FIRST machine. Syncthing keeps the second machine identical afterwards.
@@ -34,7 +37,7 @@
 | | Desktop | Laptop |
 |---|---|---|
 | Shared | everything in README "Both machines" | same |
-| Extra | solaar, calibre (no server), shotcut, anki, receiver-reset, bt-auto-sbc, HDMI audio, no idle lock | brightnessctl + video group, mute LED udev, fprintd, bolt, WiFi powersave off, .xprofile, DPI 120 |
+| Extra | solaar, calibre (no server), shotcut, anki, receiver-reset, bt-auto-sbc, HDMI audio, 4K TV readability (Xorg 1080p, Terminus TTY, GRUB), no idle lock | brightnessctl + video group, mute LED udev, fprintd, bolt, WiFi powersave off, .xprofile, DPI 120 |
 | Dropped | epub_to_audiobook, RealVNC, Docker/Audiobookshelf, calibre-server, mpv, xfce4-*, pasystray, pinta | same |
 
 ## Known gaps / follow-ups

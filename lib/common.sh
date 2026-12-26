@@ -175,6 +175,7 @@ preflight_network() {
 #   FILE_REPLACED     <path> <backup> <sha256 written>
 #   SYS_FILE_CREATED  <path> <sha256 written>
 #   SYS_FILE_REPLACED <path> <backup> <sha256 written>
+#   SYS_FILE_REMOVED  <path> <backup>
 #   LINE_ADDED        <file> <line>
 #   PKG_INSTALLED     <name>   (newly installed by minti3)
 #   PKG_PRESENT       <name>   (already there: never removed)
@@ -288,6 +289,100 @@ sys_write_content() {
 
 sudo_sha() { # sha256 of a possibly root-only file
   if [ -r "$1" ]; then sha256_of "$1"; else sudo sha256sum -- "$1" 2>/dev/null | cut -d' ' -f1; fi
+}
+
+# sys_cat PATH  – print a SYSROOT-aware system file (PATH is absolute, e.g. /etc/default/grub)
+sys_cat() {
+  local real="$SYSROOT$1"
+  if [ -r "$real" ]; then cat -- "$real"
+  elif [ -e "$real" ]; then sudo cat -- "$real"
+  else return 1
+  fi
+}
+
+# sys_mode PATH – octal mode of a system file, default 644
+sys_mode() {
+  local real="$SYSROOT$1"
+  stat -c %a -- "$real" 2>/dev/null || echo 644
+}
+
+# sys_set_kv FILE KEY VALUE [MODE]
+# Idempotent KEY=VALUE edit of a sysconfig-style file. VALUE is written as-is
+# (include quotes when the file uses them). Commented-out KEY= lines are replaced.
+sys_set_kv() {
+  local dst=$1 key=$2 value=$3 mode=${4:-} real line cur new
+  case $dst in /*) ;; *) die "sys_set_kv needs an absolute path: $dst" ;; esac
+  real="$SYSROOT$dst"
+  line="$key=$value"
+  if [ ! -e "$real" ]; then warn "$dst missing; skipped $key"; return 0; fi
+  [ -n "$mode" ] || mode=$(sys_mode "$dst")
+  cur=$(sys_cat "$dst") || { warn "cannot read $dst; skipped $key"; return 0; }
+  if grep -qxF -- "$line" <<<"$cur"; then note "unchanged: $dst ($key)"; return 0; fi
+  new=$(awk -v k="$key" -v line="$line" '
+    BEGIN { done=0 }
+    $0 ~ "^[[:space:]]*#?[[:space:]]*" k "=" {
+      if (!done) { print line; done=1 }
+      next
+    }
+    { print }
+    END { if (!done) print line }
+  ' <<<"$cur")
+  printf '%s\n' "$new" | sys_write_content "$dst" "$mode"
+}
+
+# sys_ensure_quoted_token FILE KEY TOKEN [MODE]
+# Ensure TOKEN appears in KEY="..." (or KEY=...) without duplicating it.
+sys_ensure_quoted_token() {
+  local dst=$1 key=$2 token=$3 mode=${4:-} real cur line val new_line new
+  case $dst in /*) ;; *) die "sys_ensure_quoted_token needs an absolute path: $dst" ;; esac
+  real="$SYSROOT$dst"
+  if [ ! -e "$real" ]; then warn "$dst missing; skipped $key token $token"; return 0; fi
+  [ -n "$mode" ] || mode=$(sys_mode "$dst")
+  cur=$(sys_cat "$dst") || { warn "cannot read $dst; skipped $key"; return 0; }
+  line=$(grep -E "^[[:space:]]*${key}=" <<<"$cur" | tail -n1 || true)
+  if [ -z "$line" ]; then
+    new_line="$key=\"$token\""
+    printf '%s\n%s\n' "$cur" "$new_line" | sys_write_content "$dst" "$mode"
+    return 0
+  fi
+  val=${line#*=}
+  case $val in
+    \"*\") val=${val#\"}; val=${val%\"} ;;
+    \'*\') val=${val#\'}; val=${val%\'} ;;
+  esac
+  case " $val " in
+    *" $token "*) note "unchanged: $dst ($key already has $token)"; return 0 ;;
+  esac
+  if [ -n "$val" ]; then new_line="$key=\"$val $token\""
+  else new_line="$key=\"$token\""
+  fi
+  new=$(awk -v k="$key" -v line="$new_line" '
+    BEGIN { done=0 }
+    $0 ~ "^[[:space:]]*" k "=" {
+      if (!done) { print line; done=1 }
+      next
+    }
+    { print }
+    END { if (!done) print line }
+  ' <<<"$cur")
+  printf '%s\n' "$new" | sys_write_content "$dst" "$mode"
+}
+
+# sys_remove_file PATH – backup then remove a leftover system file (e.g. a stale drop-in)
+sys_remove_file() {
+  local dst=$1 real bpath
+  case $dst in /*) ;; *) die "sys_remove_file needs an absolute path: $dst" ;; esac
+  real="$SYSROOT$dst"
+  [ -e "$real" ] || [ -L "$real" ] || return 0
+  if [ "$DRY_RUN" = 1 ]; then note "would remove (sudo): $dst"; return 0; fi
+  backup_dir_init
+  bpath="$BACKUP_DIR/system$dst"
+  mkdir -p -- "$(dirname "$bpath")"
+  # shellcheck disable=SC2024
+  sudo cat -- "$real" >"$bpath"
+  manifest_add SYS_FILE_REMOVED "$dst" "$bpath"
+  sudo rm -f -- "$real" || die "Failed to remove $dst"
+  note "removed (sudo): $dst (backup: $bpath)"
 }
 
 # add_line_once FILE LINE  – append LINE to a regular user file if missing.

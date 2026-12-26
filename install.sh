@@ -97,9 +97,9 @@ else
   [ "$SKIP_PACKAGES" = 1 ] || note "1. apt: core i3 session + shared apps; vendor repos (Warp, VS Code, Sublime, Spotify, Brave, Tailscale, Syncthing, Proton VPN, Grok Bot)"
   [ "$SKIP_PACKAGES" = 1 ] || note "2. Fresh + RustDesk (.deb), Bitwarden + Telegram (Flatpak), i3lock-color, betterlockscreen, i3-logout, fonts"
   note "3. Config pack for '$PROFILE' under $HOME (managed files backed up first, seeds only if absent)"
-  note "4. '$PROFILE' system bits ($([ "$PROFILE" = laptop ] && echo 'video group, mute-LED udev rule, WiFi powersave off' || echo 'receiver-reset sudo rule, bt-auto-sbc service'))"
-  note "5. Syncthing user service, Tailscale daemon"
-  note "Display manager is left alone (Mint default)."
+  note "4. '$PROFILE' system bits ($([ "$PROFILE" = laptop ] && echo 'video group, mute-LED udev rule, WiFi powersave off' || echo 'receiver-reset sudo rule, bt-auto-sbc service, 4K TV readability: Xorg 1080p, TTY font, GRUB'))"
+  note "5. LightDM GTK greeter drop-in (Mint LightDM kept), Syncthing user service, Tailscale daemon"
+  note "Display manager stays Mint LightDM. Existing SDDM scale/hidpi drop-ins are left alone."
 fi
 if [ "$DRY_RUN" != 1 ] && [ "$ASSUME_YES" != 1 ]; then
   [ -t 0 ] || die "Not interactive; re-run with --yes to confirm."

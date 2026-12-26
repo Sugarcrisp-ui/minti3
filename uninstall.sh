@@ -77,6 +77,16 @@ while IFS=$'\t' read -r type a b c; do
           sudo install -m "$mode" -- "$b" "$SYSROOT$a"
         fi
       else warn "kept system file (changed since install): $a"; fi ;;
+    SYS_FILE_REMOVED)
+      if [ "$SYSTEM" != 1 ]; then note "removed system file left unrestored (use --system): $a"
+      elif [ -e "$SYSROOT$a" ]; then note "already present, not restored: $a"
+      elif [ ! -e "$b" ]; then warn "backup missing for removed $a: $b"
+      else
+        act "restore removed (sudo) $a <- $b"
+        if [ "$DRY_RUN" != 1 ]; then
+          sudo install -D -m 644 -- "$b" "$SYSROOT$a"
+        fi
+      fi ;;
     LINE_ADDED)
       if [ -f "$a" ] && [ ! -L "$a" ] && grep -qxF -- "$b" "$a"; then
         act "remove minti3 line from $a"
@@ -100,6 +110,15 @@ if [ "${#DIRS[@]}" -gt 0 ]; then
     [ -d "$d" ] || continue
     if [ -z "$(ls -A -- "$d" 2>/dev/null)" ]; then act "remove empty dir $d"; [ "$DRY_RUN" = 1 ] || rmdir -- "$d"; fi
   done < <(printf '%s\n' "${DIRS[@]}" | awk '{print length, $0}' | sort -rn | cut -d' ' -f2- | awk '!s[$0]++')
+fi
+
+if [ "$SYSTEM" = 1 ] && [ "$DRY_RUN" != 1 ] && [ -z "$SYSROOT" ]; then
+  if grep -q $'/etc/default/grub\t' "$MANIFEST" 2>/dev/null || grep -q '/etc/default/grub' "$MANIFEST"; then
+    sudo update-grub >/dev/null 2>&1 || warn "update-grub failed after restoring /etc/default/grub"
+  fi
+  if grep -q '/etc/default/console-setup' "$MANIFEST"; then
+    sudo setupcon -f --save-only >/dev/null 2>&1 || warn "setupcon failed after restoring /etc/default/console-setup"
+  fi
 fi
 
 if [ "$DRY_RUN" != 1 ]; then

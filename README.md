@@ -9,7 +9,7 @@ the Logitech receiver and HDMI audio on the desktop.
   type), never from the hostname.
 * Every config file it replaces is backed up first. `uninstall.sh` puts the backups back.
 * Before installing anything, apt does a dry run. If apt would remove a package, the install stops.
-* The display manager is left alone (Mint's LightDM).
+* The display manager stays Mint's LightDM. minti3 writes a greeter drop-in that loads after Mint's `99_linuxmint.conf`.
 
 ## Quick start (bare metal)
 
@@ -71,7 +71,7 @@ The log is saved to `~/log-files/minti3/install-<date>.log`.
 * **Fonts:**
   * FiraCode Nerd Font
   * Font Awesome 6.5.2 (Mint's package is only 4.7)
-* **autotiling:** the system `python3-i3ipc` package plus `~/.bin-personal/autotiling.py` (no venv)
+* **autotiling:** the system `python3-i3ipc` apt package plus `~/.bin-personal/autotiling.py` (no `~/i3ipc-venv`)
 
 **Desktop only:**
 
@@ -79,6 +79,11 @@ The log is saved to `~/log-files/minti3/install-<date>.log`.
 * The Logitech receiver reset on `$mod+Shift+u`. It uses a root helper plus a sudo rule that allows only that one command, checked with `visudo -c`.
 * The `bt-auto-sbc` user service
 * HDMI audio on login, through your own `switchtohdmi.sh`, which minti3 never manages
+* **4K TV readability** (`--profile desktop`): Xorg prefers `1920x1080` on `HDMI-1`
+  (`/etc/X11/xorg.conf.d/10-hdmi-1080p.conf`), TTY consoles use Terminus `16x32`,
+  and GRUB uses `GRUB_GFXMODE=1280x720` plus `video=HDMI-A-1:1920x1080@60`
+* LightDM GTK greeter: `Noto Sans 11` and `xft-dpi = 120` in
+  `/etc/lightdm/lightdm-gtk-greeter.conf.d/99_minti3.conf` (sorts after `99_linuxmint.conf`)
 * No idle lock
 
 **Laptop only:**
@@ -90,6 +95,7 @@ The log is saved to `~/log-files/minti3/install-<date>.log`.
 * WiFi power saving turned off through NetworkManager (`wifi.powersave = 2`)
 * A `.xprofile` that remaps the Super key
 * DPI 120 (set by `displaysetup.sh`)
+* The same LightDM greeter drop-in as the desktop (`99_minti3.conf`)
 
 **Dropped, and no longer installed:** epub_to_audiobook, RealVNC, Docker and Audiobookshelf,
 the Calibre content server, mpv, the xfce4 tools, pasystray and pinta.
@@ -128,9 +134,12 @@ It is read-only and never uses sudo. It prints PASS, WARN or FAIL for each check
 * `vol-control`, `displaysetup.sh`, the polybar config, fonts and autotiling
 * Fresh and `EDITOR`, plus every app listed above (including Brave)
 * Syncthing and Tailscale
+* LightDM greeter drop-in `99_minti3.conf` (and that a stale `99-minti3.conf` is gone)
+* systemd `--user` timers for the profile (WARN until `restore-data.sh` brings them back)
+* The system `python3-i3ipc` package
 * **Laptop:** brightnessctl, membership of the `video` group, the mute-LED udev rule and the WiFi config
-* **Desktop:** Solaar, Calibre, Anki (`/usr/local/bin/anki`, `anki` in PATH or the `net.ankiweb.Anki` Flatpak), the receiver-reset rule and bt-auto-sbc
-* Leftover dropped packages
+* **Desktop:** Solaar, Calibre, Anki (`/usr/local/bin/anki`, `anki` in PATH or the `net.ankiweb.Anki` Flatpak), the receiver-reset rule, bt-auto-sbc, and the 4K TV readability files (Xorg, console-setup, GRUB)
+* Leftover dropped packages and a leftover `~/i3ipc-venv`
 
 It exits with status 1 if anything FAILs.
 
@@ -146,7 +155,9 @@ It replays `~/.local/share/minti3/manifest.tsv`, newest entry first:
 
 * Replaced files are restored from their backups.
 * Created files are removed.
+* Removed leftover system files (such as a stale `99-minti3.conf`) are put back from their backups.
 * Added lines are taken out again.
+* After `--system`, GRUB and the console font are regenerated if minti3 had changed them.
 
 It only does this while a file still holds exactly what minti3 wrote, so your later edits are
 kept (`--force` overrides this). Packages, group memberships and apt repos are only *listed*,
@@ -161,7 +172,7 @@ saved next to it as `*.pre-restore-<timestamp>`.
 | Source | Where | Notes |
 |---|---|---|
 | **restic (primary)** | `/media/$USER/backup/restic-repo` | nightly 03:15 backup; needs the repo password |
-| **ULTIMATE (fallback)** | newest `/media/$USER/backup2/ULTIMATE-YYYY-MM-DD` | weekly rsync mirror; also holds your crontab (`user/cron/<user>.cron`) |
+| **ULTIMATE (fallback)** | newest `/media/$USER/backup2/ULTIMATE-YYYY-MM-DD` | weekly rsync mirror; also holds leftover crontab dumps (`user/cron/<user>.cron`) |
 | plain folder | `--from <home-folder>` | any copy of a home directory |
 
 `--source auto` (the default) uses the restic repo when it exists and falls back to the newest ULTIMATE mirror.
@@ -173,7 +184,8 @@ saved next to it as `*.pre-restore-<timestamp>`.
 ./restore-data.sh --snapshot 1a2b3c4d --apply       # a specific restic snapshot (default: latest)
 ./restore-data.sh --only "Documents .ssh" --apply   # just these items
 ./restore-data.sh --also "Trading" --apply          # add an item to the profile's set
-./restore-data.sh --restore-cron --apply            # also merge your saved crontab (desktop; restic or ULTIMATE)
+./restore-data.sh --restore-timers --apply          # restore + enable systemd --user timers
+./restore-data.sh --restore-cron --apply            # compat: merge leftover crontab lines (desktop)
 ./restore-data.sh --setup-fstab --apply             # add nofail,noatime mounts for backup/backup2 (desktop)
 ```
 
@@ -189,7 +201,7 @@ The password is never echoed, logged or passed on a command line. The repository
 * both profiles: Documents, Pictures, Videos, Desktop, Downloads, Appimages, github-repos, dotfiles,
   `~/.bin-personal` (your custom scripts incl. `switchtohdmi.sh`), `.ssh`, `.gnupg`, `.mozilla`, WebApp launchers
 * desktop only: Calibre-Library, Trading, `~/.local/share/Anki2`, `~/.hermes` (memories, topic-memory, state.db*, config.yaml, SOUL.md, auth.json),
-  desktop app data in `~/.config`, optional backup crons and fstab mounts
+  desktop app data in `~/.config`, systemd user timers, optional leftover crontab lines and fstab mounts
 * laptop: skips the desktop-only data; Syncthing then brings the shared `~/.config`, `~/.bin-personal` and `~/dotfiles`
 * `~/.config`: only app data (rclone, calibre, Meltytech/Shotcut, warp-terminal, polybar/scripts incl. the Gmail module and its venv, qBittorrent, …).
   The v2-managed `i3`, `polybar`, `rofi`, `dunst` and `alacritty` configs and v2-managed `~/.bin-personal` scripts are **not** overwritten
@@ -200,18 +212,18 @@ The password is never echoed, logged or passed on a command line. The repository
   (note: a symlinked `~/.bashrc` comes from your dotfiles, so the EDITOR hook lives in `~/.bashrc-personal` there; `doctor.sh` accepts either).
 * afterwards: `~/.ssh` is set to 700 (private keys and config 600, `*.pub` 644) and `~/.gnupg` to 700 (files 600).
 
-**Backing up the crontab (so `--restore-cron` works from restic too).** restic only sees files, not the live crontab. The nightly
-`resticlocaldaily.sh` should dump it into a folder it already backs up, **before** the `restic backup` line:
+**Scheduled jobs are systemd `--user` timers**, not crontab. They live in `~/.config/systemd/user/`
+and log to `journalctl --user`:
 
-```bash
-mkdir -p "$HOME/.bin-personal/cron-backup"
-crontab -l > "$HOME/.bin-personal/cron-backup/$(id -un).cron" 2>/dev/null || true
-chmod 600 "$HOME/.bin-personal/cron-backup/$(id -un).cron"
-```
+* Desktop: `restic-local-daily.timer` (03:15), `restic-offsite-backup.timer` (05:30),
+  `ultimate-backup.timer` (Fri 01:00), `proton-backup-cleanup.timer` (12:15) — all `Persistent=true`,
+  with `OnFailure=backup-failure-notify@%n` — plus `dimmonitor-night.timer` (21:00) and
+  `dimmonitor-morning.timer` (07:00)
+* Laptop: `dimmonitor-night.timer` (21:00) and `dimmonitor-morning.timer` (07:00)
 
-`--restore-cron` then reads `~/.bin-personal/cron-backup/<user>.cron` from the restic snapshot; if the snapshot has none it falls back to
-`ULTIMATE-*/user/cron/<user>.cron` (and to the same dump inside a mirrored home). Because `~/.bin-personal` is synced, the dump also reaches the laptop,
-which never restores it.
+A full restore copies `~/.config/systemd` (fill-in only) and then enables the timers that are present.
+`--restore-timers` does that even when `--only` skipped systemd. `--restore-cron` is kept so an old
+crontab dump can still be merged; new machines should not need it.
 
 Crontab (`--restore-cron`) and fstab (`--setup-fstab`) are never changed without the flag or a confirmation.
 The crontab is merged (no duplicate lines, the old one is saved first); fstab entries use UUIDs, `nofail,noatime`,
@@ -226,6 +238,7 @@ skip anything already present and keep a dated backup of `/etc/fstab`.
    * `./restore-data.sh` (preview), then `./restore-data.sh --apply` and paste the password at the hidden prompt
      (let it save `~/.restic-password`); the nightly restic backup then works immediately;
    * `restore-data.sh` also symlinks your `~/dotfiles/.*` into `~/` (existing files are backed up as `*.pre-restore-<timestamp>`).
+   * systemd `--user` timers in `~/.config/systemd/user/` are restored and enabled (`--restore-timers` if you skipped that folder).
 4. **Sign in** to the apps:
    * Tailscale: `sudo tailscale up`
    * Proton VPN

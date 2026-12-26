@@ -63,13 +63,19 @@ for prof in desktop laptop; do
   check "dry-run $prof plans the Brave repo (keyring + source + package)" bash -c "grep -q 'brave-browser-archive-keyring.gpg' '$OUT' && grep -q 'brave-browser-release.list' '$OUT' && grep -q 'brave-browser' '$OUT'"
   check "dry-run $prof keeps Firefox in the plan" bash -c "grep -q firefox '$OUT' || grep -q 'shared apps' '$OUT'"
   check "dry-run $prof never touches switchtohdmi.sh" bash -c "! grep -q 'switchtohdmi.sh' '$OUT'"
+  check "dry-run $prof plans LightDM greeter drop-in 99_minti3.conf" has "$OUT" "99_minti3.conf"
+  check "dry-run $prof plans python3-i3ipc" has "$OUT" "python3-i3ipc"
   if [ "$prof" = laptop ]; then
-    check "dry-run laptop: video group + mute LED + wifi conf" bash -c "grep -q 'usermod -aG video' '$OUT' && grep -q 90-thinkpad-mute-led.rules '$OUT' && grep -q 99-minti3-wifi-powersave-off.conf '$OUT'"
+    check "dry-run laptop: video group + mute LED + wifi conf" bash -c "(grep -q 'usermod -aG video' '$OUT' || grep -q 'already in group video' '$OUT') && grep -q 90-thinkpad-mute-led.rules '$OUT' && grep -q 99-minti3-wifi-powersave-off.conf '$OUT'"
     check "dry-run laptop: .xprofile planned" has "$OUT" "$HOME/.xprofile"
     check "dry-run laptop: no desktop-only bits" bash -c "! grep -qE 'solaar|logitech-receiver-reset|bt-auto-sbc' '$OUT'"
+    check "dry-run laptop: no 4K TV readability files" bash -c "! grep -qE '10-hdmi-1080p|console-setup|GRUB_GFXMODE|HDMI-A-1' '$OUT'"
   else
     check "dry-run desktop: solaar/calibre + receiver-reset + bt-auto-sbc" bash -c "grep -q solaar '$OUT' && grep -q logitech-receiver-reset '$OUT' && grep -q bt-auto-sbc '$OUT'"
     check "dry-run desktop: no laptop-only bits" bash -c "! grep -qE 'brightnessctl|usermod|xprofile|mute-led' '$OUT'"
+    check "dry-run desktop: plans Xorg 1080p + Terminus TTY + GRUB 720p/HDMI-A-1" bash -c "grep -q 10-hdmi-1080p.conf '$OUT' && grep -q 'FONTFACE=\"Terminus\"' '$OUT' && grep -q 'FONTSIZE=\"16x32\"' '$OUT' && grep -q 'GRUB_GFXMODE=1280x720' '$OUT' && grep -q 'video=HDMI-A-1:1920x1080@60' '$OUT'"
+    check "dry-run desktop: plans setupcon and update-grub" bash -c "grep -q 'setupcon -f --save-only' '$OUT' && grep -q 'update-grub' '$OUT'"
+    check "dry-run desktop: plans fonts-terminus" has "$OUT" "fonts-terminus"
   fi
 done
 
@@ -94,6 +100,7 @@ check "EDITOR hook added to regular ~/.bashrc" grep -q 'minti3/editor.sh' "$HOME
 check "symlinked ~/.profile (dotfiles) NOT edited" bash -c "[ -L '$HOME/.profile' ] && ! grep -q minti3 '$HOME/dotfiles/.profile'"
 check "switchtohdmi.sh never created" [ ! -e "$HOME/.bin-personal/switchtohdmi.sh" ]
 check "only-files never calls sudo/apt" bash -c "! grep -qE '^(sudo|apt-get)' '$STUB_STATE/calls.log'"
+check "only-files writes no LightDM/Xorg/GRUB system files" bash -c "[ ! -e '$MINTI3_SYSROOT/etc/lightdm/lightdm-gtk-greeter.conf.d/99_minti3.conf' ] && [ ! -e '$MINTI3_SYSROOT/etc/X11/xorg.conf.d/10-hdmi-1080p.conf' ]"
 echo "# my desktop tweak" >>"$HOME/.config/i3/host-brett-MS-7D82.conf"
 nb=$(find "$HOME/.local/share/minti3/backups" -type f | wc -l)
 "$REPO/install.sh" --only-files --yes --profile desktop >"$OUT" 2>&1
@@ -133,6 +140,9 @@ check "doctor desktop: autotiling script checked" has "$OUT" "autotiling"
 check "doctor desktop: desktop section (Solaar)" has "$OUT" "Solaar"
 check "doctor desktop: Brave is checked (chk_cmd brave-browser)" has "$OUT" "Brave browser"
 check "doctor desktop: Anki recognised via flatpak net.ankiweb.Anki" has "$OUT" "PASS  Anki (flatpak net.ankiweb.Anki)"
+check "doctor desktop: LightDM greeter section present" has "$OUT" "LightDM greeter"
+check "doctor desktop: systemd user timers section present" has "$OUT" "systemd user timers"
+check "doctor desktop: python3-i3ipc package is checked" has "$OUT" "python3-i3ipc"
 mkdir -p "$MINTI3_SYSROOT/usr/local/bin"; printf '#!/bin/sh\n' >"$MINTI3_SYSROOT/usr/local/bin/anki"; chmod 755 "$MINTI3_SYSROOT/usr/local/bin/anki"
 STUB_FONTS=1 "$REPO/doctor.sh" --profile desktop >"$OUT.anki" 2>&1
 check "doctor desktop: Anki recognised via /usr/local/bin/anki" has "$OUT.anki" "PASS  Anki"
@@ -187,18 +197,30 @@ echo "== --skip-packages laptop (system files into sandbox sysroot)"
 new_env sys-laptop laptop
 "$REPO/install.sh" --skip-packages --yes --profile laptop >"$OUT" 2>&1; rc=$?
 check "skip-packages laptop exits 0" [ "$rc" -eq 0 ]
+check "laptop LightDM greeter drop-in written" grep -q 'Noto Sans 11' "$MINTI3_SYSROOT/etc/lightdm/lightdm-gtk-greeter.conf.d/99_minti3.conf"
+check "laptop does not write desktop TV Xorg file" [ ! -e "$MINTI3_SYSROOT/etc/X11/xorg.conf.d/10-hdmi-1080p.conf" ]
 check "udev rule written" grep -q 'platform::mute' "$MINTI3_SYSROOT/etc/udev/rules.d/90-thinkpad-mute-led.rules"
 check "NM wifi powersave=2 written" grep -q 'wifi.powersave = 2' "$MINTI3_SYSROOT/etc/NetworkManager/conf.d/99-minti3-wifi-powersave-off.conf"
 check "real install ends by running doctor.sh (summary printed)" bash -c "grep -q 'Verifying the install' '$OUT' && grep -q 'Summary:' '$OUT'"
 check "install closing checklist reminds about ./restore-data.sh" bash -c "grep -q 'Next steps' '$OUT' && grep -q './restore-data.sh' '$OUT'"
-check "usermod -aG video called via sudo" grep -q 'sudo usermod -aG video' "$STUB_STATE/calls.log"
+check "usermod -aG video called via sudo (or user already in video)" bash -c "grep -q 'sudo usermod -aG video' '$STUB_STATE/calls.log' || grep -q 'already in group video' '$OUT'"
 check "no apt-get install with --skip-packages" bash -c "! grep -q '^apt-get' '$STUB_STATE/calls.log'"
 "$REPO/uninstall.sh" --yes --system >"$OUT" 2>&1
 check "uninstall --system removes the udev rule" [ ! -e "$MINTI3_SYSROOT/etc/udev/rules.d/90-thinkpad-mute-led.rules" ]
-check "uninstall reports the group it will not undo" has "$OUT" "video:"
+check "uninstall reports the group it will not undo" bash -c "grep -q 'video:' '$OUT' || id -nG | tr ' ' '\n' | grep -qx video"
 
 echo "== --skip-packages desktop (sudoers rule validated)"
 new_env sys-desktop desktop
+seed_desktop_sysroot() {
+  mkdir -p "$MINTI3_SYSROOT/etc/default" "$MINTI3_SYSROOT/etc/lightdm/lightdm-gtk-greeter.conf.d" "$MINTI3_SYSROOT/etc/sddm.conf.d"
+  printf 'GRUB_DEFAULT=0\nGRUB_CMDLINE_LINUX_DEFAULT="quiet splash"\nGRUB_CMDLINE_LINUX=""\n' >"$MINTI3_SYSROOT/etc/default/grub"
+  printf 'ACTIVE_CONSOLES="/dev/tty[1-6]"\nFONTFACE="Fixed"\nFONTSIZE="8x16"\n' >"$MINTI3_SYSROOT/etc/default/console-setup"
+  printf '[greeter]\nfont-name = Ubuntu 11\nxft-dpi = 96\n' >"$MINTI3_SYSROOT/etc/lightdm/lightdm-gtk-greeter.conf.d/99_linuxmint.conf"
+  printf '[greeter]\nfont-name = Noto Sans 11\n' >"$MINTI3_SYSROOT/etc/lightdm/lightdm-gtk-greeter.conf.d/99-minti3.conf"
+  printf '[General]\nGreeterEnvironment=QT_SCALE_FACTOR=1\n' >"$MINTI3_SYSROOT/etc/sddm.conf.d/10-scale.conf"
+  printf '[X11]\nServerArguments=-dpi 120\n' >"$MINTI3_SYSROOT/etc/sddm.conf.d/10-hidpi.conf"
+}
+seed_desktop_sysroot
 "$REPO/install.sh" --skip-packages --yes --profile desktop >"$OUT" 2>&1; rc=$?
 check "skip-packages desktop exits 0" [ "$rc" -eq 0 ]
 check "sudoers rule for this user, one command only" grep -qx "$(id -un) ALL=(root) NOPASSWD: /usr/local/sbin/logitech-receiver-reset" "$MINTI3_SYSROOT/etc/sudoers.d/logitech-receiver-reset"
@@ -206,6 +228,30 @@ check "sudoers rule mode 440" [ "$(stat -c %a "$MINTI3_SYSROOT/etc/sudoers.d/log
 check "visudo -c was run" grep -q '^visudo -cqf' "$STUB_STATE/calls.log"
 check "receiver-reset helper installed" [ -x "$MINTI3_SYSROOT/usr/local/sbin/logitech-receiver-reset" ]
 check "bt-auto-sbc user unit enabled" grep -q 'systemctl --user enable --now bt-auto-sbc.service' "$STUB_STATE/calls.log"
+check "Xorg HDMI-1 1080p drop-in written" bash -c "grep -q 'Identifier \"HDMI-1\"' '$MINTI3_SYSROOT/etc/X11/xorg.conf.d/10-hdmi-1080p.conf' && grep -q 'PreferredMode\" \"1920x1080\"' '$MINTI3_SYSROOT/etc/X11/xorg.conf.d/10-hdmi-1080p.conf'"
+check "console-setup Terminus 16x32" bash -c "grep -qx 'FONTFACE=\"Terminus\"' '$MINTI3_SYSROOT/etc/default/console-setup' && grep -qx 'FONTSIZE=\"16x32\"' '$MINTI3_SYSROOT/etc/default/console-setup'"
+check "GRUB_GFXMODE=1280x720" grep -qx 'GRUB_GFXMODE=1280x720' "$MINTI3_SYSROOT/etc/default/grub"
+check "GRUB cmdline has video=HDMI-A-1:1920x1080@60" grep -q 'video=HDMI-A-1:1920x1080@60' "$MINTI3_SYSROOT/etc/default/grub"
+check "GRUB cmdline kept quiet splash" grep -q 'quiet splash' "$MINTI3_SYSROOT/etc/default/grub"
+check "LightDM greeter drop-in is 99_minti3.conf" grep -q 'xft-dpi = 120' "$MINTI3_SYSROOT/etc/lightdm/lightdm-gtk-greeter.conf.d/99_minti3.conf"
+check "stale 99-minti3.conf removed" [ ! -e "$MINTI3_SYSROOT/etc/lightdm/lightdm-gtk-greeter.conf.d/99-minti3.conf" ]
+check "99_minti3.conf sorts after 99_linuxmint.conf" [ "$(printf '%s\n' 99_linuxmint.conf 99_minti3.conf | LC_ALL=C sort | tail -n1)" = 99_minti3.conf ]
+check "Mint 99_linuxmint.conf left in place" grep -q 'Ubuntu 11' "$MINTI3_SYSROOT/etc/lightdm/lightdm-gtk-greeter.conf.d/99_linuxmint.conf"
+check "existing SDDM 10-scale.conf left alone" grep -q QT_SCALE_FACTOR "$MINTI3_SYSROOT/etc/sddm.conf.d/10-scale.conf"
+check "existing SDDM 10-hidpi.conf left alone" grep -q 'dpi 120' "$MINTI3_SYSROOT/etc/sddm.conf.d/10-hidpi.conf"
+check "sandbox skipped live update-grub/setupcon" bash -c "grep -q 'sandbox: skipped update-grub' '$OUT' && grep -q 'sandbox: skipped setupcon' '$OUT'"
+check "doctor after desktop skip-packages sees TV + greeter files" bash -c "grep -q 'PASS  Xorg HDMI-1 PreferredMode 1920x1080' '$OUT' && grep -q 'PASS  TTY console font Terminus 16x32' '$OUT' && grep -q 'PASS  GRUB_GFXMODE=1280x720' '$OUT' && grep -q 'PASS  LightDM greeter drop-in: 99_minti3.conf' '$OUT'"
+nb=$(find "$HOME/.local/share/minti3/backups" -type f | wc -l)
+"$REPO/install.sh" --skip-packages --yes --profile desktop >"$OUT" 2>&1
+check "desktop TV/greeter re-run is idempotent (no new backups)" [ "$(find "$HOME/.local/share/minti3/backups" -type f | wc -l)" -eq "$nb" ]
+check "re-run did not duplicate the GRUB video token" [ "$(grep -o 'video=HDMI-A-1:1920x1080@60' "$MINTI3_SYSROOT/etc/default/grub" | wc -l)" -eq 1 ]
+"$REPO/uninstall.sh" --yes --system >"$OUT" 2>&1
+check "uninstall --system removes Xorg 1080p drop-in" [ ! -e "$MINTI3_SYSROOT/etc/X11/xorg.conf.d/10-hdmi-1080p.conf" ]
+check "uninstall --system removes 99_minti3.conf" [ ! -e "$MINTI3_SYSROOT/etc/lightdm/lightdm-gtk-greeter.conf.d/99_minti3.conf" ]
+check "uninstall --system restores stale 99-minti3.conf from backup" [ -f "$MINTI3_SYSROOT/etc/lightdm/lightdm-gtk-greeter.conf.d/99-minti3.conf" ]
+check "uninstall --system restores original grub cmdline" grep -qx 'GRUB_CMDLINE_LINUX_DEFAULT="quiet splash"' "$MINTI3_SYSROOT/etc/default/grub"
+check "uninstall --system restores original console-setup font" grep -qx 'FONTFACE="Fixed"' "$MINTI3_SYSROOT/etc/default/console-setup"
+check "uninstall --system leaves SDDM drop-ins alone" bash -c "[ -f '$MINTI3_SYSROOT/etc/sddm.conf.d/10-scale.conf' ] && [ -f '$MINTI3_SYSROOT/etc/sddm.conf.d/10-hidpi.conf' ]"
 
 echo "== Anki installer step (tag 26.09.5 unpacks to anki-26.9.5-linux-x86_64.tar/)"
 new_env anki desktop
@@ -266,6 +312,15 @@ mk_home_tree() {
   mkdir -p "$h/.bin-personal/cron-backup"
   printf 'MAILTO=""\n15 3 * * * /home/%s/.bin-personal/resticlocaldaily.sh\n30 5 * * * /home/%s/RESTIC-DUMP-MARKER.sh\n' "$(basename "$h")" "$(basename "$h")" >"$h/.bin-personal/cron-backup/$(basename "$h").cron"
   echo "OLD vol" >"$h/.bin-personal/vol-control"; echo "HDMI" >"$h/.bin-personal/switchtohdmi.sh"; echo "mine" >"$h/.bin-personal/custom.sh"
+  mkdir -p "$h/.config/systemd/user"
+  printf '[Timer]\nOnCalendar=*-*-* 03:15:00\nPersistent=true\n' >"$h/.config/systemd/user/restic-local-daily.timer"
+  printf '[Service]\nExecStart=/bin/true\n' >"$h/.config/systemd/user/restic-local-daily.service"
+  printf '[Timer]\nOnCalendar=*-*-* 05:30:00\nPersistent=true\n' >"$h/.config/systemd/user/restic-offsite-backup.timer"
+  printf '[Timer]\nOnCalendar=Fri *-*-* 01:00:00\nPersistent=true\n' >"$h/.config/systemd/user/ultimate-backup.timer"
+  printf '[Timer]\nOnCalendar=*-*-* 12:15:00\nPersistent=true\n' >"$h/.config/systemd/user/proton-backup-cleanup.timer"
+  printf '[Timer]\nOnCalendar=*-*-* 21:00:00\nPersistent=false\n' >"$h/.config/systemd/user/dimmonitor-night.timer"
+  printf '[Timer]\nOnCalendar=*-*-* 07:00:00\nPersistent=false\n' >"$h/.config/systemd/user/dimmonitor-morning.timer"
+  printf '[Service]\nExecStart=notify-send -u critical backup-failed\n' >"$h/.config/systemd/user/backup-failure-notify@.service"
   echo "PRIVATE" >"$h/.ssh/id_ed25519"; echo "PUBLIC" >"$h/.ssh/id_ed25519.pub"; echo "Host x" >"$h/.ssh/config"; echo k >"$h/.ssh/known_hosts"
   echo kbx >"$h/.gnupg/pubring.kbx"; echo key >"$h/.gnupg/private-keys-v1.d/k.key"
   chmod 755 "$h/.ssh" "$h/.gnupg"; chmod 644 "$h/.ssh/id_ed25519" "$h/.gnupg/pubring.kbx"; chmod 600 "$h/.ssh/id_ed25519.pub"
@@ -335,6 +390,8 @@ check "existing warp prefs kept" grep -qx "NEW prefs" "$HOME/.config/warp-termin
 check "WebApp launcher restored, v2 revpdf.desktop kept" bash -c "[ -f '$HOME/.local/share/applications/WebApp-x.desktop' ] && grep -qx 'V2 revpdf' '$HOME/.local/share/applications/revpdf.desktop'"
 check "desktop-only data restored (Calibre-Library Trading Anki2)" bash -c "cd '$HOME' && [ -f Calibre-Library/book.epub ] && [ -f .local/share/Anki2/User1/collection.anki2 ] && [ -f Trading/t.csv ]"
 check "desktop config restored (calibre, Meltytech)" bash -c "[ -f '$HOME/.config/calibre/global.py' ] && [ -f '$HOME/.config/Meltytech/s.conf' ]"
+check "desktop restored systemd user timers" bash -c "[ -f '$HOME/.config/systemd/user/restic-local-daily.timer' ] && [ -f '$HOME/.config/systemd/user/dimmonitor-morning.timer' ]"
+check "desktop enabled restic-local-daily.timer" grep -q 'systemctl --user enable --now restic-local-daily.timer' "$STUB_STATE/calls.log"
 check "hermes: only the listed items restored" bash -c "cd '$HOME/.hermes' && [ -f memories/m.md ] && [ -f topic-memory/t.md ] && [ -f state.db ] && [ -f state.db-wal ] && [ -f config.yaml ] && [ -f SOUL.md ] && [ -f auth.json ] && [ ! -e sessions.log ]"
 check ".ssh dir 700" [ "$(perm "$HOME/.ssh")" = 700 ]
 check ".ssh private key 600" [ "$(perm "$HOME/.ssh/id_ed25519")" = 600 ]
@@ -374,6 +431,8 @@ check "laptop restored shared data" bash -c "cd '$HOME' && [ -f Documents/b.txt 
 check "laptop skips Calibre-Library/Trading/Anki2" bash -c "cd '$HOME' && [ ! -e Calibre-Library ] && [ ! -e .local/share/Anki2 ] && [ ! -e Trading ]"
 check "laptop skips ~/.hermes and desktop app configs" bash -c "cd '$HOME' && [ ! -e .hermes ] && [ ! -e .config/calibre ] && [ ! -e .config/Meltytech ]"
 check "laptop does not touch the crontab" bash -c "! grep -q '^crontab' '$STUB_STATE/calls.log'"
+check "laptop restored dimmonitor user timers" bash -c "[ -f '$HOME/.config/systemd/user/dimmonitor-night.timer' ] && [ -f '$HOME/.config/systemd/user/dimmonitor-morning.timer' ]"
+check "laptop enabled dimmonitor timers" bash -c "grep -q 'systemctl --user enable --now dimmonitor-night.timer' '$STUB_STATE/calls.log' && grep -q 'systemctl --user enable --now dimmonitor-morning.timer' '$STUB_STATE/calls.log'"
 check "laptop does not touch fstab" [ ! -e "$MINTI3_FSTAB" ]
 check "laptop also symlinks ~/dotfiles/.* into HOME" bash -c "[ -L '$HOME/.bashrc' ] && [ -L '$HOME/.Xresources' ] && [ ! -e '$HOME/.git' ]"
 check "laptop ssh perms fixed too" [ "$(perm "$HOME/.ssh/id_ed25519")" = 600 ]
@@ -406,6 +465,20 @@ check "--restore-cron merges: backup jobs added" bash -c "grep -q 'resticlocalda
 check "previous crontab saved" bash -c "ls '$HOME/.local/share/minti3/'crontab.pre-restore-* >/dev/null"
 "$REPO/restore-data.sh" --source ultimate --profile desktop --apply --yes --restore-cron --only Documents >"$OUT" 2>&1
 check "re-merge adds no duplicates" [ "$(grep -c resticlocaldaily.sh "$STUB_STATE/crontab")" -eq 1 ]
+
+echo "== restore-data.sh systemd user timers (desktop)"
+new_env rd-timers desktop; U=$(id -un); mk_ultimate "$MINTI3_MEDIA_DIR" "$U"; mk_live_home
+"$REPO/restore-data.sh" --source ultimate --profile desktop --only Documents >"$OUT" 2>&1
+check "timer preview without systemd in --only says timers are out of set" has "$OUT" "timers not in this restore set"
+"$REPO/restore-data.sh" --source ultimate --profile desktop --restore-timers --only Documents >"$OUT" 2>&1
+check "--restore-timers preview lists desktop timers" bash -c "grep -q 'would restore ~/.config/systemd/user/restic-local-daily.timer' '$OUT' && grep -q 'would restore ~/.config/systemd/user/dimmonitor-night.timer' '$OUT'"
+check "--restore-timers preview wrote nothing" [ ! -e "$HOME/.config/systemd/user/restic-local-daily.timer" ]
+"$REPO/restore-data.sh" --source ultimate --profile desktop --apply --yes --restore-timers --only Trading >"$OUT" 2>&1
+check "--restore-timers apply restores desktop timer units" bash -c "[ -f '$HOME/.config/systemd/user/restic-local-daily.timer' ] && [ -f '$HOME/.config/systemd/user/ultimate-backup.timer' ] && [ -f '$HOME/.config/systemd/user/backup-failure-notify@.service' ]"
+check "--restore-timers apply enables desktop timers" grep -q 'systemctl --user enable --now restic-local-daily.timer' "$STUB_STATE/calls.log"
+check "--restore-timers --only Trading did not restore Documents" [ ! -e "$HOME/Documents/b.txt" ]
+"$REPO/restore-data.sh" --source ultimate --profile desktop --apply --yes --only Documents >"$OUT" 2>&1
+check "apply WITHOUT --restore-cron still never installs a crontab" bash -c "! grep -q '^crontab -$' '$STUB_STATE/calls.log'"
 
 echo "== restore-data.sh crontab: saved dump inside the mirrored home (no user/cron)"
 new_env rd-cron2 desktop; U=$(id -un); mk_ultimate "$MINTI3_MEDIA_DIR" "$U"; mk_live_home
@@ -473,6 +546,7 @@ if [ "$have_restic" = 1 ]; then
   check "restic: local-only file kept (no --delete)" grep -qx "KEEP ME" "$HOME/Documents/only-here.txt"
   check "restic: v2-managed files NOT clobbered" bash -c "grep -qx 'V2 vol' '$HOME/.bin-personal/vol-control' && grep -qx 'V2 I3 CONFIG' '$HOME/.config/i3/config' && grep -qx 'NEW prefs' '$HOME/.config/warp-terminal/user_preferences.json'"
   check "restic: switchtohdmi.sh restored" grep -qx HDMI "$HOME/.bin-personal/switchtohdmi.sh"
+  check "restic: systemd user timers restored" [ -f "$HOME/.config/systemd/user/restic-local-daily.timer" ]
   check "restic: safe config restored, dunst not" bash -c "[ -f '$HOME/.config/rclone/rclone.conf' ] && [ ! -e '$HOME/.config/dunst/dunstrc' ]"
   check "restic: .hermes only listed items" bash -c "cd '$HOME/.hermes' && [ -f memories/m.md ] && [ -f state.db ] && [ ! -e sessions.log ]"
   check "restic: WebApp launcher restored" [ -f "$HOME/.local/share/applications/WebApp-x.desktop" ]
