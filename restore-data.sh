@@ -9,7 +9,8 @@
 #   ./restore-data.sh --source ultimate [--from <backup2 | ULTIMATE-DATE | home-dir>]
 #   ./restore-data.sh --profile desktop|laptop          # default: auto-detected (hardware)
 #   ./restore-data.sh --only "Documents .ssh" | --also "Some/Folder"   (paths relative to $HOME)
-#   ./restore-data.sh --restore-cron                    # desktop: merge the saved crontab (restic or ULTIMATE-*)
+#   ./restore-data.sh --restore-timers                  # restore + enable systemd --user timers
+#   ./restore-data.sh --restore-cron                    # desktop: merge leftover crontab lines (compat)
 #   ./restore-data.sh --setup-fstab                     # desktop: add nofail mounts for backup/backup2
 #   ./restore-data.sh --overwrite-managed               # also replace minti3-managed configs/scripts
 #   ./restore-data.sh --save-password --yes             # save the restic password without asking
@@ -24,7 +25,7 @@ ROOT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 . "$ROOT_DIR/lib/common.sh"
 
 SOURCE=auto FROM='' SNAPSHOT=latest SNAP_HOME_OVERRIDE='' PROFILE=''
-APPLY=0 RESTORE_CRON=0 SETUP_FSTAB=0 OVERWRITE_MANAGED=0 SAVE_PW=0
+APPLY=0 RESTORE_CRON=0 RESTORE_TIMERS=0 SETUP_FSTAB=0 OVERWRITE_MANAGED=0 SAVE_PW=0
 ONLY='' ALSO=''
 while [ $# -gt 0 ]; do
   case $1 in
@@ -39,10 +40,11 @@ while [ $# -gt 0 ]; do
     --only) ONLY=${2:-}; shift 2 ;;
     --also) ALSO="$ALSO ${2:-}"; shift 2 ;;
     --restore-cron) RESTORE_CRON=1; shift ;;
+    --restore-timers) RESTORE_TIMERS=1; shift ;;
     --setup-fstab) SETUP_FSTAB=1; shift ;;
     --overwrite-managed) OVERWRITE_MANAGED=1; shift ;;
     --save-password) SAVE_PW=1; shift ;;
-    -h | --help) sed -n '2,22p' "$0"; exit 0 ;;
+    -h | --help) sed -n '2,20p' "$0"; exit 0 ;;
     *) die "Unknown option: $1 (see --help)" ;;
   esac
 done
@@ -358,8 +360,113 @@ find_cron_file() {
   return 0
 }
 
+# systemd --user timers are first-class. Expected units (from Brett's live machines):
+#   desktop: restic-local-daily, restic-offsite-backup, ultimate-backup,
+#            proton-backup-cleanup, dimmonitor-night/morning, backup-failure-notify@
+#   laptop:  dimmonitor-night/morning
+timer_units() {
+  case $PROFILE in
+    desktop) printf '%s\n' restic-local-daily.timer restic-offsite-backup.timer ultimate-backup.timer proton-backup-cleanup.timer dimmonitor-night.timer dimmonitor-morning.timer backup-failure-notify@.service ;;
+    laptop) printf '%s\n' dimmonitor-night.timer dimmonitor-morning.timer ;;
+  esac
+}
+
+# Copy ~/.config/systemd/user units from the backup source when --restore-timers
+# (or a full restore that already includes .config/systemd). Never deletes.
+restore_timer_units() {
+  local src_root=$1 unit src dst
+  mkdir -p -- "$HOME/.config/systemd/user"
+  while IFS= read -r unit; do
+    [ -n "$unit" ] || continue
+    src="$src_root/.config/systemd/user/$unit"
+    dst="$HOME/.config/systemd/user/$unit"
+    if [ ! -e "$src" ] && [ ! -L "$src" ]; then
+      # also accept a matching .service next to a .timer
+      note "timer unit not in backup: $unit"
+      continue
+    fi
+    if [ -e "$dst" ] && cmp -s -- "$src" "$dst"; then note "timer unit unchanged: $unit"; continue; fi
+    if [ "$APPLY" != 1 ]; then
+      if [ -e "$dst" ]; then note "preview: would update ~/.config/systemd/user/$unit (old kept as *.pre-restore-$STAMP)"
+      else note "preview: would restore ~/.config/systemd/user/$unit"; fi
+      continue
+    fi
+    if [ -e "$dst" ]; then cp -a -- "$dst" "$dst.pre-restore-$STAMP"; fi
+    cp -a -- "$src" "$dst"
+    note "restored timer unit: $unit"
+    # matching service for a timer
+    case $unit in
+      *.timer)
+        svc=${unit%.timer}.service
+        if [ -e "$src_root/.config/systemd/user/$svc" ]; then
+          if [ -e "$HOME/.config/systemd/user/$svc" ]; then
+            cmp -s -- "$src_root/.config/systemd/user/$svc" "$HOME/.config/systemd/user/$svc" ||
+              cp -a -- "$HOME/.config/systemd/user/$svc" "$HOME/.config/systemd/user/$svc.pre-restore-$STAMP"
+          fi
+          cp -a -- "$src_root/.config/systemd/user/$svc" "$HOME/.config/systemd/user/$svc"
+          note "restored timer unit: $svc"
+        fi
+        ;;
+    esac
+  done < <(timer_units)
+}
+
+enable_timer_units() {
+  local unit
+  if [ "$APPLY" != 1 ]; then note "preview: would daemon-reload and enable restored user timers"; return 0; fi
+  if ! systemctl --user show-environment >/dev/null 2>&1; then
+    warn "No systemd user session; enable timers later with: systemctl --user enable --now <timer>"
+    return 0
+  fi
+  systemctl --user daemon-reload >/dev/null 2>&1 || true
+  while IFS= read -r unit; do
+    case $unit in *.timer) ;; *) continue ;; esac
+    [ -f "$HOME/.config/systemd/user/$unit" ] || continue
+    if systemctl --user enable --now "$unit" >/dev/null 2>&1; then note "enabled user timer: $unit"
+    else warn "could not enable $unit"; fi
+  done < <(timer_units)
+}
+
+timers_section() {
+  info "systemd user timers"
+  local timers_wanted=0
+  case " ${ITEMS[*]} " in *" .config/systemd "*) timers_wanted=1 ;; esac
+  [ "$RESTORE_TIMERS" = 1 ] && timers_wanted=1
+  if [ "$timers_wanted" != 1 ]; then
+    note "timers not in this restore set (add --restore-timers, or restore .config/systemd)"
+    return 0
+  fi
+  if [ "$SOURCE" = restic ]; then
+    if [ "$APPLY" = 1 ] && [ "$RESTORE_TIMERS" = 1 ]; then
+      case " ${ITEMS[*]} " in
+        *" .config/systemd "*) ;; # already merged with the rest of the restore
+        *)
+          mkdir -p -- "$STATE_DIR"
+          [ -n "$STAGE" ] || { STAGE=$(mktemp -d "$STATE_DIR/restore-stage.XXXXXX"); chmod 700 -- "$STAGE"; }
+          R restore "$SNAPSHOT" --target "$STAGE" --include "$SNAP_HOME/.config/systemd" >/dev/null ||
+            die "restic restore failed for .config/systemd"
+          restore_timer_units "$STAGE$SNAP_HOME"
+          chmod -R u+rwX -- "$STAGE" 2>/dev/null || true
+          find "$STAGE" -mindepth 1 -delete
+          ;;
+      esac
+    elif [ "$APPLY" != 1 ]; then
+      note "preview: systemd user timers would be restored from the restic snapshot (~/.config/systemd)"
+    fi
+  elif [ -n "$SRC_HOME" ]; then
+    restore_timer_units "$SRC_HOME"
+  fi
+  local unit found=0
+  while IFS= read -r unit; do
+    [ -f "$HOME/.config/systemd/user/$unit" ] && found=1 && note "present: $unit"
+  done < <(timer_units)
+  [ "$found" = 1 ] || note "no expected user timer units in $HOME/.config/systemd/user yet"
+  enable_timer_units
+}
+
 cron_section() {
-  info "Crontab"
+  info "Crontab (legacy compatibility)"
+  note "scheduled jobs now live in systemd --user timers; --restore-cron only merges leftover crontab lines"
   if [ "$PROFILE" != desktop ]; then note "laptop profile: backup crons are not restored (they belong to the desktop)"; return 0; fi
   find_cron_file
   local f=$CRON_FILE
@@ -493,6 +600,7 @@ say "restore-data: $MODE_NAME"
 say "  into $HOME   profile: $PROFILE   $([ "$APPLY" = 1 ] && echo 'APPLY' || echo 'PREVIEW only – add --apply to restore')"
 if [ "$PROFILE" = laptop ]; then
   note "laptop: skipping desktop-only data (Calibre-Library, Trading, ~/.local/share/Anki2, ~/.hermes, backup crons, fstab mounts)."
+  note "laptop: dimmonitor user timers are restored with ~/.config/systemd."
   note "Syncthing will bring the shared ~/.config, ~/.bin-personal and ~/dotfiles once paired."
 fi
 if [ "$APPLY" = 1 ] && [ "$ASSUME_YES" != 1 ] && [ -t 0 ]; then
@@ -512,6 +620,7 @@ fi
 
 dotfiles_section
 fix_perms
+timers_section
 cron_section
 [ "$SETUP_FSTAB" = 0 ] || fstab_section
 

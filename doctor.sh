@@ -75,6 +75,8 @@ if [ -f "$HOME/.config/polybar/scripts/gmail-unread.py" ] && [ -x "$HOME/.config
 else wrn "polybar gmail module not set up yet (arrives via Syncthing ~/.config/polybar/scripts; secrets are never in minti3)"; fi
 if have python3 && python3 -c 'import i3ipc' 2>/dev/null && [ -f "$HOME/.bin-personal/autotiling.py" ]; then pass "autotiling (python3-i3ipc + ~/.bin-personal/autotiling.py)"
 else fail "autotiling not ready (needs python3-i3ipc and ~/.bin-personal/autotiling.py)"; fi
+if pkg_installed python3-i3ipc; then pass "system package python3-i3ipc"
+else wrn "python3-i3ipc apt package not installed (minti3 uses the system package, not ~/i3ipc-venv)"; fi
 if have fc-list; then
   _fonts="$(fc-list : family 2>/dev/null || true)"
   if grep -qi 'FiraCode Nerd Font' <<< "$_fonts"; then pass "font: FiraCode Nerd Font"; else fail "font missing: FiraCode Nerd Font"; fi
@@ -104,6 +106,50 @@ for app in com.bitwarden.desktop org.telegram.desktop; do
   if have flatpak && flatpak info "$app" >/dev/null 2>&1; then pass "flatpak $app"; else fail "flatpak $app missing"; fi
 done
 if [ -x "$HOME/Appimages/revpdf_editor-x86_64.AppImage" ]; then pass "RevPDF AppImage"; else wrn "RevPDF AppImage missing (~/Appimages/revpdf_editor-x86_64.AppImage)"; fi
+
+say; say "== Display manager and login screen"
+GREETER_DIR="$SYSROOT/etc/lightdm/lightdm-gtk-greeter.conf.d"
+if [ -f "$GREETER_DIR/99_minti3.conf" ]; then
+  pass "LightDM greeter drop-in: 99_minti3.conf"
+  if grep -q 'Noto Sans 11' "$GREETER_DIR/99_minti3.conf" && grep -q 'xft-dpi = 120' "$GREETER_DIR/99_minti3.conf"; then
+    pass "LightDM greeter font Noto Sans 11, xft-dpi 120"
+  else wrn "99_minti3.conf is present but font/DPI are not the minti3 defaults"; fi
+else fail "LightDM greeter drop-in missing: /etc/lightdm/lightdm-gtk-greeter.conf.d/99_minti3.conf"; fi
+if [ -e "$GREETER_DIR/99-minti3.conf" ]; then
+  fail "stale LightDM drop-in 99-minti3.conf is still present (it sorts BEFORE 99_linuxmint.conf and loses)"
+else pass "no stale 99-minti3.conf drop-in"; fi
+if [ -f "$GREETER_DIR/99_linuxmint.conf" ]; then
+  last=$(printf '%s\n' 99_linuxmint.conf 99_minti3.conf | LC_ALL=C sort | tail -n1)
+  if [ "$last" = 99_minti3.conf ]; then pass "99_minti3.conf sorts after 99_linuxmint.conf"
+  else fail "99_minti3.conf does not sort after 99_linuxmint.conf"; fi
+fi
+if [ -e "$SYSROOT/etc/sddm.conf.d/10-scale.conf" ] || [ -e "$SYSROOT/etc/sddm.conf.d/10-hidpi.conf" ]; then
+  pass "existing SDDM scale/hidpi drop-in left in place"
+fi
+
+say; say "== systemd user timers"
+chk_timer() {
+  local unit=$1
+  if [ -f "$HOME/.config/systemd/user/$unit" ]; then
+    if systemctl --user is-enabled "$unit" >/dev/null 2>&1; then pass "user timer enabled: $unit"
+    else wrn "user timer present but not enabled: $unit (systemctl --user enable --now $unit)"; fi
+  else wrn "user timer not restored yet: $unit (restore-data.sh brings ~/.config/systemd/user)"; fi
+}
+case $PROFILE in
+  desktop)
+    for u in restic-local-daily.timer restic-offsite-backup.timer ultimate-backup.timer proton-backup-cleanup.timer dimmonitor-night.timer dimmonitor-morning.timer; do
+      chk_timer "$u"
+    done
+    if [ -f "$HOME/.config/systemd/user/backup-failure-notify@.service" ]; then pass "backup-failure-notify@.service"
+    else wrn "backup-failure-notify@.service not restored yet"; fi
+    ;;
+  laptop)
+    chk_timer dimmonitor-night.timer
+    chk_timer dimmonitor-morning.timer
+    ;;
+esac
+if crontab -l >/dev/null 2>&1; then wrn "a user crontab is still present (jobs should live in systemd --user timers; leftover lines are harmless)"
+else pass "no user crontab (systemd --user timers are first-class)"; fi
 
 say; say "== Services"
 if have syncthing; then
@@ -138,6 +184,23 @@ else
   chk_exec "$HOME/.bin-personal/receiver-reset.sh" "receiver-reset.sh"
   if systemctl --user is-enabled bt-auto-sbc.service >/dev/null 2>&1; then pass "bt-auto-sbc user service enabled"; else wrn "bt-auto-sbc user service not enabled"; fi
   if [ -x "$HOME/.bin-personal/switchtohdmi.sh" ]; then pass "switchtohdmi.sh present (yours, not managed)"; else wrn "switchtohdmi.sh not present yet (synced via ~/.bin-personal)"; fi
+  chk_file /etc/X11/xorg.conf.d/10-hdmi-1080p.conf "Xorg HDMI-1 preferred 1920x1080"
+  if [ -f "$SYSROOT/etc/X11/xorg.conf.d/10-hdmi-1080p.conf" ]; then
+    if grep -q 'Identifier "HDMI-1"' "$SYSROOT/etc/X11/xorg.conf.d/10-hdmi-1080p.conf" && grep -q 'PreferredMode" "1920x1080"' "$SYSROOT/etc/X11/xorg.conf.d/10-hdmi-1080p.conf"; then
+      pass "Xorg HDMI-1 PreferredMode 1920x1080"
+    else fail "10-hdmi-1080p.conf is missing HDMI-1 / PreferredMode 1920x1080"; fi
+  fi
+  if [ -f "$SYSROOT/etc/default/console-setup" ]; then
+    if grep -qx 'FONTFACE="Terminus"' "$SYSROOT/etc/default/console-setup" && grep -qx 'FONTSIZE="16x32"' "$SYSROOT/etc/default/console-setup"; then
+      pass "TTY console font Terminus 16x32"
+    else fail "console-setup is not Terminus 16x32"; fi
+  else wrn "/etc/default/console-setup missing"; fi
+  if [ -f "$SYSROOT/etc/default/grub" ]; then
+    if grep -qx 'GRUB_GFXMODE=1280x720' "$SYSROOT/etc/default/grub"; then pass "GRUB_GFXMODE=1280x720"
+    else fail "GRUB_GFXMODE is not 1280x720"; fi
+    if grep -q 'video=HDMI-A-1:1920x1080@60' "$SYSROOT/etc/default/grub"; then pass "kernel framebuffer video=HDMI-A-1:1920x1080@60"
+    else fail "GRUB_CMDLINE_LINUX_DEFAULT missing video=HDMI-A-1:1920x1080@60"; fi
+  else wrn "/etc/default/grub missing"; fi
 fi
 
 say; say "== Dropped items (should be gone)"

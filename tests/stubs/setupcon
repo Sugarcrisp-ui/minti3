@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+echo "setupcon $*" >>"${STUB_STATE:?}/calls.log"
+exit 0

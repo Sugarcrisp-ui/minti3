@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased – desktop TV readability, LightDM greeter, systemd user timers
+
+### Added
+- **Desktop 4K TV readability** (`--profile desktop`): idempotent, `--dry-run`-safe, backup-before-edit
+  - `/etc/X11/xorg.conf.d/10-hdmi-1080p.conf` prefers `1920x1080` on `HDMI-1`
+  - `/etc/default/console-setup` sets `FONTFACE="Terminus"` and `FONTSIZE="16x32"` (`setupcon -f --save-only`)
+  - `/etc/default/grub` sets `GRUB_GFXMODE=1280x720` and adds `video=HDMI-A-1:1920x1080@60` (`update-grub`)
+  - `fonts-terminus` on the desktop profile
+- LightDM GTK greeter drop-in `/etc/lightdm/lightdm-gtk-greeter.conf.d/99_minti3.conf` (`Noto Sans 11`, `xft-dpi = 120`). Mint LightDM is kept; SDDM is not installed.
+- systemd `--user` timers are first-class: `restore-data.sh` restores `~/.config/systemd` and enables the profile timers; `--restore-timers` restores them on their own. `doctor.sh` checks the expected units.
+- `doctor.sh` checks the TV readability files, the greeter drop-in sort order, and the system `python3-i3ipc` package.
+
+### Fixed
+- LightDM greeter drop-in sort order: a `99-minti3.conf` name loads *before* Mint's `99_linuxmint.conf` because ASCII `-` sorts before `_`, so Mint's `Ubuntu 11` / `xft-dpi=96` silently overwrote minti3. The drop-in is now `99_minti3.conf`, and a stale `99-minti3.conf` is backed up and removed. Existing `/etc/sddm.conf.d/10-scale.conf` and `10-hidpi.conf` are left alone.
+
+### Changed
+- `--restore-cron` remains for leftover crontab dumps; docs now describe systemd user timers as the scheduled-job path.
+- autotiling continues to use the apt package `python3-i3ipc` (no `~/i3ipc-venv`).
+
+### Tests
+- Sandbox suite: 258 -> 305 checks (TV readability, LightDM drop-in sort order, SDDM drop-ins left alone, systemd timer restore/enable, doctor checks).
+
 ## Unreleased – post-VM fixes (branch v2-rebuild)
 
 Found by a clean Linux Mint VM run (48 pass, 5 warn, 0 fail) and the first i3 login.

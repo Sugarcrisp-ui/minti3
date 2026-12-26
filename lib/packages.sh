@@ -45,5 +45,6 @@ PKGS_THIRD_PARTY=(
 FLATPAKS=(com.bitwarden.desktop org.telegram.desktop)
 
 # Profile extras
-PKGS_DESKTOP=(solaar calibre shotcut libxcb-cursor0 libnss3)
+# fonts-terminus: Terminus 16x32 console font for the desktop 4K TV TTYs
+PKGS_DESKTOP=(solaar calibre shotcut libxcb-cursor0 libnss3 fonts-terminus)
 PKGS_LAPTOP=(brightnessctl brightness-udev fprintd libpam-fprintd bolt iw)
